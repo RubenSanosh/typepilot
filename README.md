@@ -1,73 +1,60 @@
-# React + TypeScript + Vite
+# TypePilot
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A Chrome MV3 extension that types text into Google Docs like a human, one keystroke at a time, using a log-normal timing model with digraph speed tables, word-boundary pauses, and sentence/paragraph delays.
 
-Currently, two official plugins are available:
+## How it works
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+TypePilot has two delivery paths, both driven by the same lazy keystroke generator (`src/typing/engine.ts`):
 
-## React Compiler
+1. **CDP (primary, default)** — the background service worker attaches `chrome.debugger` to the active Google Docs tab and dispatches real trusted input via `Input.dispatchKeyEvent` / `Input.insertText`. This is the same route Puppeteer's `keyboard.type` uses, so Google Docs accepts it even though it ignores synthetic DOM events. Shifted characters wrap the stroke in real Shift down/up key events; Enter, Tab, space, and all US-layout punctuation map to their physical key codes; non-ASCII characters (accents, em dashes, emoji) use `Input.insertText`.
+2. **Iframe fallback** (`src/content/inputSimulator.ts`) — if the debugger cannot attach (for example, DevTools is open on the tab), the content script dispatches legacy key events into Google Docs' hidden `docs-texteventtarget-iframe`. This can be forced from the popup's Delivery selector.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+The debugger detaches automatically when typing finishes or stops. Chrome shows a temporary "debugging this browser" notice while attached.
 
-## Expanding the ESLint configuration
+## Build
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Requires Node 20+ and pnpm.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+pnpm install
+pnpm test     # unit tests (node:test, no deps)
+pnpm build    # tsc + vite (popup/background) + vite (IIFE content script)
+pnpm lint     # eslint
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Build output goes to `dist/`. `background.js` is an ES module service worker, `popup.js` is loaded by the popup page, and `content.js` is a self-contained classic script.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Install and use
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. Run `pnpm build`.
+2. Open `chrome://extensions` in Chrome, enable **Developer mode**, click **Load unpacked**, and select the `dist/` folder.
+3. Open a Google Doc and click inside the document body (place the cursor where text should go).
+4. Click the TypePilot toolbar icon, paste text, choose a profile or adjust WPM / pause frequency / delivery mode, then click **Start typing**.
+5. **Stop** cancels at the next keystroke boundary. The popup shows progress, character/word counts, effective WPM, and elapsed time. Settings and the draft text are persisted in `chrome.storage.local`.
+
+If CDP attaches, the popup shows `CDP` and typing should land in the document. If the debugger is unavailable, TypePilot automatically falls back to the iframe path. To use CDP, close Chrome DevTools for the Docs tab before starting (only one debugger can attach to a tab at a time).
+
+## Project layout
+
 ```
+public/manifest.json         MV3 manifest: debugger/storage/activeTab, docs.google.com host permission,
+                             module service worker, popup, content script
+src/background/index.ts      service worker: START/STOP/GET_STATUS, debugger attach/detach, typing loop, stats
+src/background/cdpKeyboard.ts  Keystroke -> CDP Input.dispatchKeyEvent / Input.insertText actions (pure, tested)
+src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts)
+src/content/inputSimulator.ts  Google Docs hidden-iframe synthetic key event target
+src/popup/App.tsx            popup UI: text, profiles, WPM, pause slider, delivery mode, progress/stats
+src/typing/delays.ts         timing model: intervalForWpm, keystrokeDelay, pauseBefore, gaussian, sampleWpm
+src/typing/engine.ts         lazy keystrokes() generator + planTyping() + toKeystroke()
+src/profiles/index.ts        built-in profiles + normalizeSettings() validation/clamping
+src/storage/api.ts           chrome.storage.local settings/draft persistence
+src/types/index.ts           shared message/settings/stats types
+tests/                       node:test unit tests (typing, CDP key actions, settings normalization)
+```
+
+## Notes
+
+- `keystrokes(text, settings, { random, wpm })` is lazy and O(1) memory for any document length.
+- Randomness is injected, so timing runs are reproducible from a seeded RNG in tests.
+- Delivery-specific code stays behind `InputTarget` / the CDP action builder.
+- Mistake generation and correction simulation (`src/typing/mistakes.ts`, `corrections.ts`) are not implemented yet.

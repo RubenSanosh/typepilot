@@ -1,20 +1,18 @@
 import type { ExtensionMessage, TypingSettings, TypingStats } from '../types/index.ts'
 import { keystrokes } from '../typing/engine.ts'
+import { DEFAULT_SETTINGS, normalizeSettings } from '../profiles/index.ts'
 import { createDocsIframeTarget, type InputTarget } from './inputSimulator.ts'
-
-const DEFAULT_SETTINGS: TypingSettings = {
-  profileId: 'default',
-  wpmMin: 55,
-  wpmMax: 75,
-  errorRate: 0,
-  pauseFrequency: 0.3,
-  correctionRate: 1,
-}
 
 let running = false
 let stopRequested = false
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function post(message: ExtensionMessage): void {
+  chrome.runtime.sendMessage(message).catch(() => {
+    // background or popup is not listening
+  })
+}
 
 async function runTyping(
   target: InputTarget,
@@ -22,6 +20,7 @@ async function runTyping(
   settings: TypingSettings,
 ): Promise<void> {
   const startedAt = performance.now()
+  const totalChars = [...text].length
   let charsTyped = 0
   let wordsTyped = 0
 
@@ -47,11 +46,34 @@ async function runTyping(
       charsTyped += 1
       if (stroke.char === ' ') wordsTyped += 1
       if (charsTyped % 25 === 0) {
-        chrome.runtime.sendMessage({ type: 'STATS_UPDATE', payload: { stats: stats() } })
+        post({ type: 'STATS_UPDATE', payload: { stats: stats(), totalChars } })
       }
     }
     if (!stopRequested && charsTyped > 0) wordsTyped += 1
-    chrome.runtime.sendMessage({ type: 'STATS_UPDATE', payload: { stats: stats() } })
+    const finalStats = stats()
+    post({ type: 'STATS_UPDATE', payload: { stats: finalStats, totalChars } })
+    post({
+      type: 'TYPING_STATE',
+      payload: {
+        state: stopRequested ? 'stopped' : 'done',
+        message: stopRequested ? 'Stopped' : `Typed ${charsTyped} characters`,
+        totalChars,
+        deliveryMode: 'iframe',
+        stats: finalStats,
+      },
+    })
+  } catch (error) {
+    const finalStats = stats()
+    post({
+      type: 'TYPING_STATE',
+      payload: {
+        state: 'error',
+        message: error instanceof Error ? error.message : 'Typing failed',
+        totalChars,
+        deliveryMode: 'iframe',
+        stats: finalStats,
+      },
+    })
   } finally {
     running = false
     stopRequested = false
@@ -60,6 +82,11 @@ async function runTyping(
 
 chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
   const message = rawMessage as ExtensionMessage
+
+  if (message.type === 'PING') {
+    sendResponse({ ok: true })
+    return
+  }
 
   if (message.type === 'STOP_TYPING') {
     stopRequested = true
@@ -81,6 +108,12 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
 
   running = true
   stopRequested = false
-  void runTyping(target, text, message.payload?.settings ?? DEFAULT_SETTINGS)
+  const settings = normalizeSettings(message.payload?.settings ?? DEFAULT_SETTINGS)
+  const totalChars = [...text].length
+  post({
+    type: 'TYPING_STATE',
+    payload: { state: 'running', totalChars, deliveryMode: 'iframe' },
+  })
+  void runTyping(target, text, settings)
   sendResponse({ ok: true })
 })

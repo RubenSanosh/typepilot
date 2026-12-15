@@ -1,60 +1,336 @@
-import { useState } from 'react'
-import type { TypingSettings } from '../types/index.ts'
+import { useEffect, useState } from 'react'
+import type {
+  DeliveryMode,
+  ExtensionMessage,
+  StartTypingResponse,
+  StatusResponse,
+  TypingSettings,
+  TypingState,
+  TypingStats,
+} from '../types/index.ts'
+import {
+  BUILT_IN_PROFILES,
+  DEFAULT_SETTINGS,
+  MAX_WPM,
+  MIN_WPM,
+  normalizeSettings,
+  settingsFromProfile,
+} from '../profiles/index.ts'
+import { loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
 
-const DEFAULT_SETTINGS: TypingSettings = {
-  profileId: 'default',
-  wpmMin: 55,
-  wpmMax: 75,
-  errorRate: 0,
-  pauseFrequency: 0.3,
-  correctionRate: 1,
+const STATE_LABELS: Record<TypingState, string> = {
+  idle: 'Idle',
+  running: 'Typing',
+  done: 'Done',
+  stopped: 'Stopped',
+  error: 'Error',
 }
+
+function formatNumber(value: number, digits = 0): string {
+  return value.toFixed(digits)
+}
+
+function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+const labelStyle = { fontSize: 11, color: '#9ca3af', display: 'block', marginBottom: 2 } as const
+const inputStyle = {
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: '6px 8px',
+  background: '#1a1a1a',
+  color: '#e5e5e5',
+  border: '1px solid #333',
+  borderRadius: 4,
+  fontSize: 12,
+} as const
 
 export default function App() {
   const [text, setText] = useState('')
-  const [status, setStatus] = useState('Idle')
+  const [settings, setSettings] = useState<TypingSettings>(DEFAULT_SETTINGS)
+  const [loaded, setLoaded] = useState(false)
+  const [state, setState] = useState<TypingState>('idle')
+  const [statusText, setStatusText] = useState('Idle')
+  const [stats, setStats] = useState<TypingStats | null>(null)
+  const [totalChars, setTotalChars] = useState(0)
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | undefined>()
 
-  async function start() {
-    if (!text) return
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-    if (!tab?.id) {
-      setStatus('No active tab')
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const [storedSettings, storedDraft] = await Promise.all([loadSettings(), loadDraft()])
+      if (cancelled) return
+      setSettings(storedSettings)
+      setText(storedDraft)
+      setLoaded(true)
+      try {
+        const status = (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })) as
+          | StatusResponse
+          | undefined
+        if (cancelled || !status) return
+        if (status.state === 'running') {
+          setState(status.state)
+          setStatusText('Typing')
+          setTotalChars(status.totalChars ?? 0)
+          setDeliveryMode(status.deliveryMode)
+          setStats(status.stats ?? null)
+        }
+      } catch {
+        // background not ready yet
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!loaded) return
+    const timer = setTimeout(() => {
+      void saveDraft(text)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [text, loaded])
+
+  useEffect(() => {
+    const listener = (raw: unknown) => {
+      const message = raw as ExtensionMessage
+      if (message.type === 'TYPING_STATE') {
+        const payload = message.payload
+        if (payload?.state) {
+          setState(payload.state)
+          setStatusText(payload.message ?? STATE_LABELS[payload.state])
+        }
+        if (payload?.totalChars !== undefined) setTotalChars(payload.totalChars)
+        if (payload?.deliveryMode) setDeliveryMode(payload.deliveryMode)
+        if (payload?.stats) setStats(payload.stats)
+        return
+      }
+      if (message.type === 'STATS_UPDATE') {
+        if (message.payload?.stats) setStats(message.payload.stats)
+        if (message.payload?.totalChars !== undefined) setTotalChars(message.payload.totalChars)
+      }
+    }
+    chrome.runtime.onMessage.addListener(listener)
+    return () => chrome.runtime.onMessage.removeListener(listener)
+  }, [])
+
+  function updateSettings(patch: Partial<TypingSettings>): void {
+    setSettings((previous) => {
+      const next = { ...previous, ...patch }
+      void saveSettings(next)
+      return next
+    })
+  }
+
+  function chooseProfile(profileId: string): void {
+    if (profileId === 'custom') {
+      updateSettings({ profileId: 'custom' })
       return
     }
+    const base = settingsFromProfile(profileId)
+    updateSettings({ ...base, profileId })
+  }
+
+  function updateWpm(field: 'wpmMin' | 'wpmMax', raw: string): void {
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return
+    updateSettings({ [field]: value, profileId: 'custom' } as Partial<TypingSettings>)
+  }
+
+  function clampWpm(): void {
+    setSettings((previous) => {
+      const next = normalizeSettings(previous)
+      void saveSettings(next)
+      return next
+    })
+  }
+
+  async function start(): Promise<void> {
+    if (!text || state === 'running') return
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (!tab?.id) {
+      setState('error')
+      setStatusText('No active tab')
+      return
+    }
+    const normalized = normalizeSettings(settings)
+    setSettings(normalized)
+    void saveSettings(normalized)
     try {
-      const response = (await chrome.tabs.sendMessage(tab.id, {
+      const response = (await chrome.runtime.sendMessage({
         type: 'START_TYPING',
-        payload: { text, settings: DEFAULT_SETTINGS },
-      })) as { ok?: boolean } | undefined
-      setStatus(response?.ok ? 'Typing' : 'Open a Google Doc first')
+        payload: {
+          text,
+          settings: normalized,
+          tabId: tab.id,
+          deliveryMode: normalized.deliveryMode,
+        },
+      })) as StartTypingResponse | undefined
+      if (response?.ok) {
+        setState('running')
+        setStats(null)
+        setTotalChars([...text].length)
+        setDeliveryMode(response.deliveryMode)
+        setStatusText(response.deliveryMode === 'cdp' ? 'Typing (DevTools protocol)' : 'Typing (iframe fallback)')
+      } else {
+        setState('error')
+        setStatusText(response?.error ?? 'Could not start')
+      }
     } catch {
-      setStatus('Open a Google Doc first')
+      setState('error')
+      setStatusText('Open a Google Doc first')
     }
   }
 
+  async function stop(): Promise<void> {
+    try {
+      await chrome.runtime.sendMessage({ type: 'STOP_TYPING' })
+    } catch {
+      // ignore
+    }
+  }
+
+  const running = state === 'running'
+  const progress = totalChars > 0 && stats ? Math.min(100, (stats.charsTyped / totalChars) * 100) : 0
+  const profileValue = BUILT_IN_PROFILES.some((profile) => profile.id === settings.profileId)
+    ? settings.profileId
+    : 'custom'
+
   return (
-    <div style={{ width: 360, padding: 16, background: '#0f0f0f', color: '#e5e5e5' }}>
-      <h1 style={{ fontSize: 14, margin: 0 }}>TypePilot</h1>
-      <p style={{ fontSize: 12, color: '#9ca3af' }}>{status}</p>
+    <div style={{ width: 360, padding: 16, background: '#0f0f0f', color: '#e5e5e5', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <h1 style={{ fontSize: 14, margin: 0 }}>TypePilot</h1>
+        <span style={{ fontSize: 11, color: state === 'error' ? '#f87171' : '#9ca3af' }}>
+          {deliveryMode === 'cdp' ? 'CDP' : deliveryMode === 'iframe' ? 'iframe' : ''}
+        </span>
+      </div>
+
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}
-        rows={8}
+        rows={7}
         placeholder="Paste text to type into the open Google Doc"
-        style={{
-          width: '100%',
-          boxSizing: 'border-box',
-          marginBottom: 8,
-          padding: 8,
-          background: '#1a1a1a',
-          color: '#e5e5e5',
-          border: '1px solid #333',
-          fontSize: 12,
-        }}
+        style={{ ...inputStyle, marginBottom: 8, resize: 'vertical' }}
       />
-      <button type="button" onClick={start} style={{ fontSize: 12, padding: '6px 12px' }}>
-        Start typing
-      </button>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+        <div>
+          <label style={labelStyle} htmlFor="profile">Profile</label>
+          <select
+            id="profile"
+            value={profileValue}
+            onChange={(event) => chooseProfile(event.target.value)}
+            style={inputStyle}
+          >
+            {BUILT_IN_PROFILES.map((profile) => (
+              <option key={profile.id} value={profile.id}>{profile.name}</option>
+            ))}
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+        <div>
+          <label style={labelStyle} htmlFor="delivery">Delivery</label>
+          <select
+            id="delivery"
+            value={settings.deliveryMode}
+            onChange={(event) => updateSettings({ deliveryMode: event.target.value as DeliveryMode })}
+            style={inputStyle}
+          >
+            <option value="auto">Auto (CDP, then iframe)</option>
+            <option value="cdp">DevTools protocol</option>
+            <option value="iframe">Iframe fallback</option>
+          </select>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+        <div>
+          <label style={labelStyle} htmlFor="wpmMin">Min WPM ({MIN_WPM}–{MAX_WPM})</label>
+          <input
+            id="wpmMin"
+            type="number"
+            min={MIN_WPM}
+            max={MAX_WPM}
+            value={settings.wpmMin}
+            onChange={(event) => updateWpm('wpmMin', event.target.value)}
+            onBlur={clampWpm}
+            style={inputStyle}
+          />
+        </div>
+        <div>
+          <label style={labelStyle} htmlFor="wpmMax">Max WPM</label>
+          <input
+            id="wpmMax"
+            type="number"
+            min={MIN_WPM}
+            max={MAX_WPM}
+            value={settings.wpmMax}
+            onChange={(event) => updateWpm('wpmMax', event.target.value)}
+            onBlur={clampWpm}
+            style={inputStyle}
+          />
+        </div>
+      </div>
+
+      <div style={{ marginBottom: 10 }}>
+        <label style={labelStyle} htmlFor="pause">
+          Pause frequency: {Math.round(settings.pauseFrequency * 100)}%
+        </label>
+        <input
+          id="pause"
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={settings.pauseFrequency}
+          onChange={(event) => updateSettings({ pauseFrequency: Number(event.target.value), profileId: 'custom' })}
+          style={{ width: '100%' }}
+        />
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        <button
+          type="button"
+          onClick={() => void start()}
+          disabled={running || !text}
+          style={{ fontSize: 12, padding: '6px 12px', opacity: running || !text ? 0.5 : 1 }}
+        >
+          Start typing
+        </button>
+        <button
+          type="button"
+          onClick={() => void stop()}
+          disabled={!running}
+          style={{ fontSize: 12, padding: '6px 12px', opacity: running ? 1 : 0.5 }}
+        >
+          Stop
+        </button>
+      </div>
+
+      <div style={{ fontSize: 12, color: state === 'error' ? '#f87171' : '#9ca3af', marginBottom: 6 }}>
+        {statusText}
+      </div>
+
+      {totalChars > 0 && (
+        <div style={{ height: 4, background: '#262626', borderRadius: 2, marginBottom: 8 }}>
+          <div style={{ height: 4, width: `${progress}%`, background: '#34d399', borderRadius: 2 }} />
+        </div>
+      )}
+
+      {stats && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, fontSize: 11, color: '#9ca3af' }}>
+          <div>{stats.charsTyped}{totalChars > 0 ? `/${totalChars}` : ''} chars</div>
+          <div>{stats.wordsTyped} words</div>
+          <div>{formatNumber(stats.effectiveWpm, 1)} wpm</div>
+          <div>{formatSeconds(stats.sessionDuration)}</div>
+        </div>
+      )}
+
+      <p style={{ fontSize: 10, color: '#6b7280', marginBottom: 0, marginTop: 10 }}>
+        Click inside the document before starting. Chrome shows a debugging notice while typing.
+      </p>
     </div>
   )
 }

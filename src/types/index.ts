@@ -1,5 +1,9 @@
 // src/types/index.ts
 
+export type DeliveryMode = 'auto' | 'cdp' | 'iframe';
+
+export type TypingState = 'idle' | 'running' | 'done' | 'stopped' | 'error';
+
 export interface TypingProfile {
   id: string;
   name: string;
@@ -17,6 +21,7 @@ export interface TypingSettings {
   errorRate: number;
   pauseFrequency: number;
   correctionRate: number;
+  deliveryMode: DeliveryMode;
 }
 
 export interface TypingStats {
@@ -28,13 +33,49 @@ export interface TypingStats {
   effectiveWpm: number;
 }
 
+export interface StartTypingPayload {
+  text?: string;
+  settings?: TypingSettings;
+  tabId?: number;
+  deliveryMode?: DeliveryMode;
+}
+
+export interface StatsPayload {
+  stats?: TypingStats;
+  totalChars?: number;
+}
+
+export interface StatePayload {
+  state?: TypingState;
+  message?: string;
+  totalChars?: number;
+  deliveryMode?: DeliveryMode;
+  stats?: TypingStats;
+}
+
 export interface ExtensionMessage {
-  type: 'START_TYPING' | 'STOP_TYPING' | 'STATS_UPDATE';
-  payload?: {
-    text?: string;
-    settings?: TypingSettings;
-    stats?: TypingStats;
-  };
+  type:
+    | 'START_TYPING'
+    | 'STOP_TYPING'
+    | 'STATS_UPDATE'
+    | 'TYPING_STATE'
+    | 'GET_STATUS'
+    | 'PING';
+  payload?: StartTypingPayload & StatsPayload & StatePayload;
+}
+
+export interface StartTypingResponse {
+  ok: boolean;
+  error?: string;
+  deliveryMode?: DeliveryMode;
+}
+
+export interface StatusResponse {
+  state: TypingState;
+  message?: string;
+  totalChars?: number;
+  deliveryMode?: DeliveryMode;
+  stats?: TypingStats;
 }
 
 export type MistakeType =
