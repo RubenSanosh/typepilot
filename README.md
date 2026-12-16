@@ -61,3 +61,8 @@ tests/                       node:test unit tests (typing, CDP key actions, sett
 - Randomness is injected, so timing runs are reproducible from a seeded RNG in tests.
 - Delivery-specific code stays behind `InputTarget` / the CDP action builder.
 - Mistake generation and correction simulation (`src/typing/mistakes.ts`, `corrections.ts`) are not implemented yet.
+
+## Disclaimer
+
+TypePilot is an experimental project created strictly for UI automation testing, accessibility research, and human-computer interaction modeling.
+This software is provided "as is" for educational and testing purposes only. The author does not endorse, encourage, or support using this tool to violate any platform's Terms of Service, academic integrity policies, or institutional rules. By using this software, you agree that you are solely responsible for how you use it and for ensuring your compliance with all applicable laws, policies, and guidelines.
