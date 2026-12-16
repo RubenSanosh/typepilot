@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build && vite build --config vite.content.config.ts",
     "lint": "eslint .",
     "test": "node --test tests",
+    "verify": "node scripts/verify-extension.ts",
     "preview": "vite preview"
   },
   "dependencies": {
