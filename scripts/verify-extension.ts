@@ -45,25 +45,78 @@ const guardCount = backgroundSource.split(guardPrefix).length - 1
 if (guardCount !== 1) throw new Error(`Expected one docs URL guard in background.js, found ${guardCount}. Run \`pnpm build\` first.`)
 writeFileSync(backgroundPath, backgroundSource.replace(guardPrefix, 'http://127.0.0.1'))
 
-// The harness popup locates the test tab through chrome.tabs.query.
+// The harness popup locates the test tabs through chrome.tabs.query, and the
+// content script must run on the local fixtures instead of only docs.google.com.
 const manifestPath = join(extensionDir, 'manifest.json')
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { permissions: string[] }
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+  permissions: string[]
+  content_scripts?: Array<{ matches: string[] }>
+}
 if (!manifest.permissions.includes('tabs')) manifest.permissions.push('tabs')
+if (!manifest.content_scripts?.length) throw new Error('manifest has no content_scripts entry')
+manifest.content_scripts[0].matches = ['http://127.0.0.1/*']
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
 
 const testText = 'Hello, World! 123\nSecond line: "quoted" & (parens) + café — 🙂'
-const reports: string[] = []
+const iframeText = 'Iframe fallback: "quoted" & café\nSecond line'
+const reports: Record<'plain' | 'docs', string[]> = { plain: [], docs: [] }
 
-const html = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+function recordReport(fixture: string, text: string): void {
+  if (fixture !== 'plain' && fixture !== 'docs') return
+  const list = reports[fixture]
+  if (list[list.length - 1] !== text) list.push(text)
+}
+
+const plainHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div id="editor" contenteditable="true" style="min-height:300px;border:1px solid #ccc"></div>
 <script>
-document.getElementById('editor').focus();
+const editor = document.getElementById('editor');
+editor.focus();
 setInterval(() => {
   fetch('/report', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text: document.getElementById('editor').innerText }),
+    body: JSON.stringify({ fixture: 'plain', text: editor.innerText }),
   });
+}, 100);
+</script>
+</body></html>`
+
+const docsHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<iframe class="docs-texteventtarget-iframe" src="/frame" style="position:absolute;left:-9999px;top:0;width:1px;height:20px;border:0"></iframe>
+<div class="kix-page-content-wrapper" style="min-height:300px">Google Docs surface fixture</div>
+</body></html>`
+
+const frameHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div id="target" contenteditable="true" style="min-height:16px;outline:none"></div>
+<script>
+const target = document.getElementById('target');
+let synthetic = '';
+let syntheticReported = false;
+function report() {
+  fetch('/report', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fixture: 'docs', text: synthetic || target.innerText }),
+  });
+}
+function append(ch) {
+  synthetic += ch;
+  syntheticReported = true;
+  report();
+}
+target.addEventListener('keypress', (event) => {
+  if (event.isTrusted) return;
+  const code = event.charCode || event.keyCode;
+  if (code === 13) append('\\n');
+  else if (code) append(String.fromCodePoint(code));
+});
+target.addEventListener('keydown', (event) => {
+  if (event.isTrusted) return;
+  if (event.key === 'Tab') append('\\t');
+});
+setInterval(() => {
+  if (!syntheticReported) report();
 }, 100);
 </script>
 </body></html>`
@@ -71,7 +124,17 @@ setInterval(() => {
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url === '/' || req.url === '/test')) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    res.end(html)
+    res.end(plainHtml)
+    return
+  }
+  if (req.method === 'GET' && req.url === '/docs') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(docsHtml)
+    return
+  }
+  if (req.method === 'GET' && req.url === '/frame') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(frameHtml)
     return
   }
   if (req.method === 'POST' && req.url === '/report') {
@@ -79,8 +142,8 @@ const server = http.createServer((req, res) => {
     req.on('data', (chunk) => { body += String(chunk) })
     req.on('end', () => {
       try {
-        const text = String((JSON.parse(body) as { text?: unknown }).text ?? '')
-        if (reports[reports.length - 1] !== text) reports.push(text)
+        const parsed = JSON.parse(body) as { fixture?: unknown; text?: unknown }
+        recordReport(String(parsed.fixture ?? 'plain'), String(parsed.text ?? ''))
       } catch {
         // ignore malformed report bodies
       }
@@ -95,6 +158,7 @@ const server = http.createServer((req, res) => {
 await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 const pagePort = (server.address() as { port: number }).port
 const pageUrl = `http://127.0.0.1:${pagePort}/test`
+const docsUrl = `http://127.0.0.1:${pagePort}/docs`
 
 const chrome = spawn(findChrome(), [
   '--headless=new',
@@ -177,6 +241,80 @@ async function evaluate(connection: CdpConnection, expression: string): Promise<
   return (result.result as { value?: unknown } | undefined)?.value
 }
 
+async function sendStart(
+  connection: CdpConnection,
+  tabId: number,
+  text: string,
+  deliveryMode: 'cdp' | 'iframe',
+): Promise<string> {
+  const settings = {
+    profileId: 'verify',
+    wpmMin: 150,
+    wpmMax: 150,
+    errorRate: 0,
+    pauseFrequency: 0,
+    correctionRate: 1,
+    deliveryMode,
+  }
+  return String(
+    (await evaluate(connection, `(async () => JSON.stringify(await chrome.runtime.sendMessage({
+      type: 'START_TYPING',
+      payload: {
+        text: ${JSON.stringify(text)},
+        settings: ${JSON.stringify(settings)},
+        tabId: ${tabId},
+        deliveryMode: ${JSON.stringify(deliveryMode)},
+      },
+    })))()`)) ?? '',
+  )
+}
+
+async function waitForReport(fixture: 'plain' | 'docs', expected: string): Promise<boolean> {
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    const list = reports[fixture]
+    if (list[list.length - 1] === expected) return true
+    await sleep(100)
+  }
+  return false
+}
+
+async function waitForStatus(connection: CdpConnection): Promise<string> {
+  let statusRaw = ''
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    statusRaw = String(
+      (await evaluate(connection, `(async () => JSON.stringify(await chrome.runtime.sendMessage({ type: 'GET_STATUS' })))()`)) ?? '',
+    )
+    const state = (JSON.parse(statusRaw || '{}') as { state?: string }).state
+    if (state && state !== 'running') break
+    await sleep(100)
+  }
+  return statusRaw
+}
+
+async function runScenario(
+  connection: CdpConnection,
+  label: string,
+  fixture: 'plain' | 'docs',
+  tabId: number,
+  text: string,
+  deliveryMode: 'cdp' | 'iframe',
+): Promise<boolean> {
+  const startResponse = await sendStart(connection, tabId, text, deliveryMode)
+  console.log(`[${label}] start:`, startResponse)
+  const typed = await waitForReport(fixture, text)
+  const statusRaw = await waitForStatus(connection)
+  const state = (JSON.parse(statusRaw || '{}') as { state?: string }).state
+  const list = reports[fixture]
+  console.log(`[${label}] expected:`, JSON.stringify(text))
+  console.log(`[${label}] actual  :`, JSON.stringify(list[list.length - 1] ?? ''))
+  console.log(`[${label}] status  :`, statusRaw)
+  const passed = typed && state === 'done'
+  console.log(`[${label}] ${passed ? 'PASS' : 'FAIL'}`)
+  await sleep(150)
+  return passed
+}
+
 let browser: CdpConnection | undefined
 let popup: CdpConnection | undefined
 let failed = false
@@ -193,6 +331,7 @@ try {
 
   const popupUrl = `chrome-extension://${extensionId}/src/popup/index.html`
   await browser.send('Target.createTarget', { url: popupUrl })
+  await browser.send('Target.createTarget', { url: docsUrl })
   let popupTarget: TargetInfo | undefined
   for (let attempt = 0; attempt < 50 && !popupTarget; attempt += 1) {
     popupTarget = (await listTargets(debugPort)).find((target) => target.type === 'page' && target.url === popupUrl)
@@ -201,9 +340,10 @@ try {
   if (!popupTarget) throw new Error('Popup target not found')
   popup = await openCdp(popupTarget.webSocketDebuggerUrl)
 
-  let testTab: { id: number; url?: string } | undefined
+  let plainTab: { id: number; url?: string } | undefined
+  let docsTab: { id: number; url?: string } | undefined
   let seenTabs = ''
-  for (let attempt = 0; attempt < 100 && !testTab; attempt += 1) {
+  for (let attempt = 0; attempt < 100 && !(plainTab && docsTab); attempt += 1) {
     seenTabs = String(
       (await evaluate(popup, `(async () => {
         if (typeof chrome === 'undefined' || !chrome.tabs) return '';
@@ -212,58 +352,18 @@ try {
       })()`)) ?? '',
     )
     const tabs = JSON.parse(seenTabs || '[]') as Array<{ id: number; url?: string }>
-    testTab = tabs.find((tab) => (tab.url ?? '').startsWith(pageUrl))
-    if (!testTab) await sleep(100)
+    plainTab = tabs.find((tab) => (tab.url ?? '').startsWith(pageUrl))
+    docsTab = tabs.find((tab) => (tab.url ?? '').startsWith(docsUrl))
+    if (!(plainTab && docsTab)) await sleep(100)
   }
-  if (!testTab) throw new Error(`Test tab not found: ${seenTabs}`)
+  if (!plainTab || !docsTab) throw new Error(`Test tabs not found: ${seenTabs}`)
 
-  const settings = {
-    profileId: 'verify',
-    wpmMin: 150,
-    wpmMax: 150,
-    errorRate: 0,
-    pauseFrequency: 0,
-    correctionRate: 1,
-    deliveryMode: 'cdp',
-  }
-  const startResponse = String(
-    (await evaluate(popup, `(async () => JSON.stringify(await chrome.runtime.sendMessage({
-      type: 'START_TYPING',
-      payload: {
-        text: ${JSON.stringify(testText)},
-        settings: ${JSON.stringify(settings)},
-        tabId: ${testTab.id},
-        deliveryMode: 'cdp',
-      },
-    })))()`)) ?? '',
-  )
-  console.log('start:', startResponse)
-
-  const deadline = Date.now() + 30_000
-  let passed = false
-  while (Date.now() < deadline) {
-    if (reports[reports.length - 1] === testText) {
-      passed = true
-      break
-    }
-    await sleep(100)
-  }
-
-  let statusRaw = ''
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    statusRaw = String(
-      (await evaluate(popup, `(async () => JSON.stringify(await chrome.runtime.sendMessage({ type: 'GET_STATUS' })))()`)) ?? '',
-    )
-    const state = (JSON.parse(statusRaw || '{}') as { state?: string }).state
-    if (state && state !== 'running') break
-    await sleep(100)
-  }
-
-  console.log('expected:', JSON.stringify(testText))
-  console.log('actual  :', JSON.stringify(reports[reports.length - 1] ?? ''))
-  console.log('status  :', statusRaw)
-  console.log(passed ? 'PASS' : 'FAIL')
-  if (!passed) failed = true
+  const results = [
+    await runScenario(popup, 'plain CDP', 'plain', plainTab.id, testText, 'cdp'),
+    await runScenario(popup, 'docs-like CDP', 'docs', docsTab.id, testText, 'cdp'),
+    await runScenario(popup, 'docs-like iframe fallback', 'docs', docsTab.id, iframeText, 'iframe'),
+  ]
+  if (results.includes(false)) failed = true
 } catch (error) {
   console.error('ERROR:', error)
   failed = true
