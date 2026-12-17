@@ -6,23 +6,22 @@ export interface InputTarget {
 
 const IFRAME_SELECTOR = 'iframe.docs-texteventtarget-iframe'
 
-type LegacyKeyEvent = Event & {
+type KeyEventInit = {
   key: string
-  code: string
+  code?: string
   keyCode: number
-  which: number
-  charCode: number
-  shiftKey: boolean
+  charCode?: number
+  shiftKey?: boolean
 }
 
 interface DocsFrame {
-  win: Window & { Event: typeof Event }
+  win: Window & { KeyboardEvent: typeof KeyboardEvent }
   el: Element
 }
 
 function findTarget(): DocsFrame | null {
   const frame = document.querySelector<HTMLIFrameElement>(IFRAME_SELECTOR)
-  const win = frame?.contentWindow as (Window & { Event: typeof Event }) | null
+  const win = frame?.contentWindow as (Window & { KeyboardEvent: typeof KeyboardEvent }) | null
   const doc = frame?.contentDocument
   if (!win || !doc) return null
 
@@ -41,21 +40,17 @@ function findTarget(): DocsFrame | null {
   return { win, el }
 }
 
-function legacyKey(
-  target: DocsFrame,
-  type: string,
-  init: { key: string; code?: string; keyCode: number; charCode?: number; shiftKey?: boolean },
-): void {
-  const event = new target.win.Event(type, {
+function legacyKey(target: DocsFrame, type: string, init: KeyEventInit): void {
+  const event = new target.win.KeyboardEvent(type, {
+    key: init.key,
+    code: init.code ?? '',
+    keyCode: init.keyCode,
+    charCode: init.charCode ?? 0,
+    which: init.keyCode,
+    shiftKey: Boolean(init.shiftKey),
     bubbles: true,
     cancelable: true,
-  }) as LegacyKeyEvent
-  event.key = init.key
-  event.code = init.code ?? ''
-  event.keyCode = init.keyCode
-  event.which = init.keyCode
-  event.charCode = init.charCode ?? 0
-  event.shiftKey = Boolean(init.shiftKey)
+  } as KeyboardEventInit)
   target.el.dispatchEvent(event)
 }
 

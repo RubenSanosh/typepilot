@@ -23,7 +23,7 @@ pnpm lint     # eslint
 pnpm verify   # headless-Chrome E2E against dist/ (run build first; Node 22.18+)
 ```
 
-`pnpm verify` loads the built extension in headless Chrome, types a sample string through the CDP path into a local contenteditable, and checks the result. Set `CHROME_PATH` if Chrome is not in a standard location.
+`pnpm verify` loads the built extension in headless Chrome and checks three exact-output scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, and iframe-fallback typing through the content script. Set `CHROME_PATH` if Chrome is not in a standard location.
 
 Build output goes to `dist/`. `background.js` is an ES module service worker, `popup.js` is loaded by the popup page, and `content.js` is a self-contained classic script.
 
