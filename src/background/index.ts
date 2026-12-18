@@ -65,18 +65,23 @@ function computeStats(
 }
 
 const FOCUS_EXPRESSION = `(() => {
+  try { window.focus(); } catch {}
   try {
     const frame = document.querySelector('iframe.docs-texteventtarget-iframe');
     if (frame && frame.contentDocument) {
       const doc = frame.contentDocument;
       const active = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null;
       const el = active || doc.querySelector('[contenteditable="true"], textarea, input') || doc.body;
-      if (el) { el.focus(); return true; }
+      if (el) {
+        try { frame.contentWindow.focus(); } catch {}
+        el.focus({ preventScroll: true });
+        return true;
+      }
     }
   } catch {}
   try {
     const editable = document.querySelector('[contenteditable="true"]');
-    if (editable) { editable.focus(); return true; }
+    if (editable) { editable.focus({ preventScroll: true }); return true; }
   } catch {}
   return false;
 })()`

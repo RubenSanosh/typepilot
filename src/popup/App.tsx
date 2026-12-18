@@ -68,14 +68,12 @@ export default function App() {
         const status = (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })) as
           | StatusResponse
           | undefined
-        if (cancelled || !status) return
-        if (status.state === 'running') {
-          setState(status.state)
-          setStatusText('Typing')
-          setTotalChars(status.totalChars ?? 0)
-          setDeliveryMode(status.deliveryMode)
-          setStats(status.stats ?? null)
-        }
+        if (cancelled || !status || status.state === 'idle') return
+        setState(status.state)
+        setStatusText(status.message ?? STATE_LABELS[status.state])
+        setTotalChars(status.totalChars ?? 0)
+        setDeliveryMode(status.deliveryMode)
+        setStats(status.stats ?? null)
       } catch {
         // background not ready yet
       }
