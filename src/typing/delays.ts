@@ -19,6 +19,8 @@ const SLOW_DIGRAPHS = new Set([
 ])
 
 const RARE_LETTERS = 'qzjxvk'
+const SHIFTED_SYMBOLS = '~!@#$%^&*()_+{}|:"<>?'
+const EMOJI = /\p{Extended_Pictographic}/u
 const SENTENCE_END = '.!?'
 const SOFT_BREAK = ',;:'
 
@@ -70,6 +72,8 @@ export function keystrokeDelay(
 
   if (/[A-Z]/.test(next)) median += 12 + random() * 22
   if (/[^a-zA-Z0-9 \n]/.test(next)) median *= 1.15
+  if (SHIFTED_SYMBOLS.includes(next)) median += 20 + random() * 35
+  if (EMOJI.test(next)) median += 180 + random() * 320
   if (RARE_LETTERS.includes(next.toLowerCase())) median *= 1.12
 
   // Without the sigma²/2 shift the lognormal mean overshoots and typing runs slow.

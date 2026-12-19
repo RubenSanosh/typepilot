@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { keystrokes, planTyping, toKeystroke } from '../src/typing/engine.ts'
-import { intervalForWpm, thinkingPause } from '../src/typing/delays.ts'
+import { intervalForWpm, keystrokeDelay, thinkingPause } from '../src/typing/delays.ts'
 import type { TypingSettings } from '../src/types/index.ts'
 
 function mulberry32(seed: number): () => number {
@@ -100,6 +100,15 @@ test('streams without materialising the document', () => {
   const first = stream.next()
   assert.equal(first.done, false)
   assert.equal(first.value?.char, 'a')
+})
+
+test('shifted symbols and emoji get extra keystroke time', () => {
+  const fixed = () => 0.5
+  const letter = keystrokeDelay(null, 'a', 60, fixed)
+  const shifted = keystrokeDelay(null, '!', 60, fixed)
+  const emoji = keystrokeDelay(null, '🙂', 60, fixed)
+  assert.ok(shifted > letter, `shifted ${shifted} vs letter ${letter}`)
+  assert.ok(emoji > shifted, `emoji ${emoji} vs shifted ${shifted}`)
 })
 
 test('thinking pauses stay in a plausible range', () => {
