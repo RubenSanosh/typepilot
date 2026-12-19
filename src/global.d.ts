@@ -14,6 +14,7 @@ interface ChromeDebuggee {
 
 interface ChromeTab {
   id?: number;
+  windowId?: number;
   url?: string;
   title?: string;
 }
@@ -29,6 +30,7 @@ interface ChromeApi {
   tabs: {
     query(query: { active: boolean; currentWindow: boolean }): Promise<ChromeTab[]>;
     get(tabId: number): Promise<ChromeTab>;
+    update(tabId: number, props: { active?: boolean }): Promise<ChromeTab>;
     sendMessage(tabId: number, message: unknown): Promise<unknown>;
   };
   debugger: {
