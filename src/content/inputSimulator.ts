@@ -46,10 +46,12 @@ function legacyKey(target: DocsFrame, type: string, init: KeyEventInit): void {
     code: init.code ?? '',
     keyCode: init.keyCode,
     charCode: init.charCode ?? 0,
-    which: init.keyCode,
+    which: init.charCode ?? init.keyCode,
     shiftKey: Boolean(init.shiftKey),
     bubbles: true,
     cancelable: true,
+    composed: true,
+    view: target.win,
   } as KeyboardEventInit)
   target.el.dispatchEvent(event)
 }
@@ -73,13 +75,15 @@ export function createDocsIframeTarget(): InputTarget | null {
 
       const codePoint = stroke.char.codePointAt(0)
       if (codePoint === undefined) return
-      legacyKey(target, 'keypress', {
+      const init = {
         key: stroke.char,
         code: stroke.code ?? '',
         keyCode: codePoint,
-        charCode: codePoint,
         shiftKey: stroke.shift,
-      })
+      }
+      legacyKey(target, 'keydown', init)
+      legacyKey(target, 'keypress', { ...init, charCode: codePoint })
+      legacyKey(target, 'keyup', init)
     },
   }
 }
