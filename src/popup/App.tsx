@@ -197,7 +197,17 @@ export default function App() {
     : 'custom'
 
   return (
-    <div style={{ width: 360, padding: 16, background: '#0f0f0f', color: '#e5e5e5', fontFamily: 'system-ui, sans-serif' }}>
+    <div
+      style={{
+        width: 360,
+        padding: 16,
+        background: '#0f0f0f',
+        color: '#e5e5e5',
+        fontFamily: 'system-ui, sans-serif',
+        borderRadius: 12,
+        boxShadow: 'inset 0 0 0 1px #2a2a2a',
+      }}
+    >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <h1 style={{ fontSize: 14, margin: 0 }}>TypePilot</h1>
         <span style={{ fontSize: 11, color: state === 'error' ? '#f87171' : '#9ca3af' }}>
@@ -293,7 +303,7 @@ export default function App() {
           type="button"
           onClick={() => void start()}
           disabled={running || !text}
-          style={{ fontSize: 12, padding: '6px 12px', opacity: running || !text ? 0.5 : 1 }}
+          style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, opacity: running || !text ? 0.5 : 1 }}
         >
           Start typing
         </button>
@@ -301,7 +311,7 @@ export default function App() {
           type="button"
           onClick={() => void stop()}
           disabled={!running}
-          style={{ fontSize: 12, padding: '6px 12px', opacity: running ? 1 : 0.5 }}
+          style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, opacity: running ? 1 : 0.5 }}
         >
           Stop
         </button>
