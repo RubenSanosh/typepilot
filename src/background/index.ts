@@ -99,6 +99,18 @@ async function focusDocument(tabId: number): Promise<boolean> {
   }
 }
 
+async function activateTab(tabId: number): Promise<void> {
+  try {
+    const tab = await chrome.tabs.get(tabId)
+    await chrome.tabs.update(tabId, { active: true })
+    if (typeof tab.windowId === 'number') {
+      await chrome.windows.update(tab.windowId, { focused: true })
+    }
+  } catch {
+    // focusDocument can still succeed if activation is unavailable
+  }
+}
+
 async function attachDebugger(tabId: number): Promise<boolean> {
   try {
     await chrome.debugger.attach({ tabId }, '1.3')
@@ -131,6 +143,7 @@ async function runCdp(
   let wordsTyped = 0
 
   try {
+    await activateTab(run.tabId)
     const focused = await focusDocument(run.tabId)
     if (!focused) {
       throw new Error('Could not find the Google Doc editor. Click inside the document and try again.')
