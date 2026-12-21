@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { keystrokes, planTyping, toKeystroke } from '../src/typing/engine.ts'
-import { intervalForWpm, keystrokeDelay, thinkingPause } from '../src/typing/delays.ts'
+import { keystrokes, planTyping, toKeystroke, type Keystroke } from '../src/typing/engine.ts'
+import { intervalForWpm, keystrokeDelay, pauseBefore, thinkingPause } from '../src/typing/delays.ts'
 import type { TypingSettings } from '../src/types/index.ts'
 
 function mulberry32(seed: number): () => number {
@@ -30,6 +30,15 @@ function settings(overrides: Partial<TypingSettings> = {}): TypingSettings {
 
 function mean(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+function applyStrokes(strokes: Iterable<Keystroke>): string {
+  const editor: string[] = []
+  for (const stroke of strokes) {
+    if (stroke.key === 'Backspace') editor.pop()
+    else editor.push(stroke.char)
+  }
+  return editor.join('')
 }
 
 test('emits exactly one keystroke per character, indexed', () => {
@@ -116,5 +125,69 @@ test('thinking pauses stay in a plausible range', () => {
   for (let i = 0; i < 200; i += 1) {
     const pause = thinkingPause(random)
     assert.ok(pause >= 350 && pause <= 5000, `pause ${pause}`)
+  }
+})
+
+test('maps backspace to its key stroke', () => {
+  assert.deepEqual(
+    { ...toKeystroke('\b', 4) },
+    { char: '\b', key: 'Backspace', code: 'Backspace', shift: false, delayMs: 0, index: 4 },
+  )
+})
+
+test('errorRate 0 keeps the original delay stream and text roles', () => {
+  const text = 'Hi!\r\nBye.'
+  const plan = planTyping(text, settings(), { random: mulberry32(17), wpm: 60 })
+  const referenceRandom = mulberry32(17)
+  const reference: Array<{ char: string; delayMs: number }> = []
+  let prev: string | null = null
+  for (const char of text) {
+    if (char === '\r') continue
+    reference.push({
+      char,
+      delayMs:
+        keystrokeDelay(prev, char, 60, referenceRandom) +
+        pauseBefore(prev, 0, referenceRandom),
+    })
+    prev = char
+  }
+  assert.deepEqual(plan.map((stroke) => stroke.char), reference.map((entry) => entry.char))
+  assert.deepEqual(plan.map((stroke) => stroke.delayMs), reference.map((entry) => entry.delayMs))
+  assert.ok(plan.every((stroke) => stroke.role === 'text' && stroke.mistakeType === undefined))
+})
+
+test('mistakes and corrections always restore the exact source text', () => {
+  const text = 'The quick, "brown" fox\njumps over the lazy dog! Café 🙂 Naïve? Yes.'
+  for (const errorRate of [0, 0.05, 0.3, 1]) {
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const plan = planTyping(text, settings({ errorRate, correctionRate: 0.6 }), {
+        random: mulberry32(seed * 31 + Math.round(errorRate * 100)),
+      })
+      assert.equal(applyStrokes(plan), text, `seed ${seed} rate ${errorRate}`)
+    }
+  }
+})
+
+test('errorRate 1 emits typo and Backspace strokes with bounded delays', () => {
+  const text = 'The Quick Brown Fox Jumps Over The Lazy Dog Again'
+  const plan = planTyping(text, settings({ errorRate: 1 }), { random: mulberry32(13), wpm: 60 })
+  const mistakes = plan.filter((stroke) => stroke.role === 'mistake')
+  const backspaces = plan.filter((stroke) => stroke.key === 'Backspace')
+  const retypes = plan.filter((stroke) => stroke.role === 'correction' && stroke.key !== 'Backspace')
+  assert.ok(mistakes.length > 0)
+  assert.ok(backspaces.length > 0)
+  assert.ok(retypes.length > 0)
+  assert.ok(mistakes.every((stroke) => stroke.mistakeType !== undefined))
+  assert.equal(applyStrokes(plan), text)
+  for (const stroke of plan) {
+    assert.ok(stroke.delayMs >= 8, `delay ${stroke.delayMs} below floor`)
+    assert.ok(stroke.delayMs <= 2700, `delay ${stroke.delayMs} above correction ceiling`)
+  }
+  for (const stroke of backspaces) {
+    assert.equal(stroke.char, '\b')
+    assert.equal(stroke.key, 'Backspace')
+    assert.equal(stroke.code, 'Backspace')
+    assert.equal(stroke.shift, false)
+    assert.equal(stroke.role, 'correction')
   }
 })
