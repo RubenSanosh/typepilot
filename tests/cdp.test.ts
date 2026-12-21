@@ -82,3 +82,20 @@ test('non-ASCII characters fall back to Input.insertText', () => {
 test('describeKey never returns a description for unknown accents', () => {
   assert.equal(describeKey(toKeystroke('ø', 0)), null)
 })
+
+test('Backspace dispatches rawKeyDown and keyUp with no text', () => {
+  const actions = actionsForStroke(toKeystroke('\b', 0))
+  assert.equal(actions.length, 2)
+  const down = actions[0]
+  const up = actions[1]
+  assert.equal(down.method, 'Input.dispatchKeyEvent')
+  assert.equal(up.method, 'Input.dispatchKeyEvent')
+  if (down.method !== 'Input.dispatchKeyEvent' || up.method !== 'Input.dispatchKeyEvent') return
+  assert.equal(down.params.type, 'rawKeyDown')
+  assert.equal(down.params.key, 'Backspace')
+  assert.equal(down.params.code, 'Backspace')
+  assert.equal(down.params.windowsVirtualKeyCode, 8)
+  assert.equal(down.params.text, undefined)
+  assert.equal(up.params.type, 'keyUp')
+  assert.equal(up.params.key, 'Backspace')
+})
