@@ -1,5 +1,6 @@
 import type { ExtensionMessage, TypingSettings, TypingStats } from '../types/index.ts'
 import { keystrokes } from '../typing/engine.ts'
+import { createStrokeCounter, type StrokeCounts } from '../typing/strokeStats.ts'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../profiles/index.ts'
 import { createDocsIframeTarget, type InputTarget } from './inputSimulator.ts'
 
@@ -21,19 +22,19 @@ async function runTyping(
 ): Promise<void> {
   const startedAt = performance.now()
   const totalChars = [...text].length
-  let charsTyped = 0
-  let wordsTyped = 0
+  const counter = createStrokeCounter()
+  let broadcastAt = 0
 
-  const stats = (): TypingStats => {
+  const stats = (counts: StrokeCounts): TypingStats => {
     const sessionDuration = performance.now() - startedAt
     const minutes = sessionDuration / 60_000
     return {
       sessionDuration,
-      charsTyped,
-      wordsTyped,
-      mistakesGenerated: 0,
-      correctionsPerformed: 0,
-      effectiveWpm: minutes > 0 ? charsTyped / 5 / minutes : 0,
+      charsTyped: counts.charsTyped,
+      wordsTyped: counts.wordsTyped,
+      mistakesGenerated: counts.mistakesGenerated,
+      correctionsPerformed: counts.correctionsPerformed,
+      effectiveWpm: minutes > 0 ? counts.charsTyped / 5 / minutes : 0,
     }
   }
 
@@ -43,27 +44,27 @@ async function runTyping(
       await sleep(stroke.delayMs)
       if (stopRequested) break
       target.press(stroke)
-      charsTyped += 1
-      if (stroke.char === ' ') wordsTyped += 1
-      if (charsTyped % 25 === 0) {
-        post({ type: 'STATS_UPDATE', payload: { stats: stats(), totalChars } })
+      const counts = counter.record(stroke)
+      if (counts.charsTyped >= broadcastAt + 25) {
+        broadcastAt = counts.charsTyped
+        post({ type: 'STATS_UPDATE', payload: { stats: stats(counts), totalChars } })
       }
     }
-    if (!stopRequested && charsTyped > 0) wordsTyped += 1
-    const finalStats = stats()
+    const finalCounts = counter.finish(!stopRequested)
+    const finalStats = stats(finalCounts)
     post({ type: 'STATS_UPDATE', payload: { stats: finalStats, totalChars } })
     post({
       type: 'TYPING_STATE',
       payload: {
         state: stopRequested ? 'stopped' : 'done',
-        message: stopRequested ? 'Stopped' : `Typed ${charsTyped} characters`,
+        message: stopRequested ? 'Stopped' : `Typed ${finalCounts.charsTyped} characters`,
         totalChars,
         deliveryMode: 'iframe',
         stats: finalStats,
       },
     })
   } catch (error) {
-    const finalStats = stats()
+    const finalStats = stats(counter.counts())
     post({
       type: 'TYPING_STATE',
       payload: {

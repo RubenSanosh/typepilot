@@ -23,7 +23,7 @@ pnpm lint     # eslint
 pnpm verify   # headless-Chrome E2E against dist/ (run build first; Node 22.18+)
 ```
 
-`pnpm verify` loads the built extension in headless Chrome and checks three exact-output scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, and iframe-fallback typing through the content script. Set `CHROME_PATH` if Chrome is not in a standard location.
+`pnpm verify` loads the built extension in headless Chrome and checks five exact-output scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, iframe-fallback typing through the content script, and forced-typo (`errorRate: 1`) CDP and iframe-fallback runs that also assert the final stats. Set `CHROME_PATH` if Chrome is not in a standard location.
 
 Build output goes to `dist/`. `background.js` is an ES module service worker, `popup.js` is loaded by the popup page, and `content.js` is a self-contained classic script.
 
@@ -60,7 +60,7 @@ tests/                       node:test unit tests (typing, CDP key actions, sett
 - `keystrokes(text, settings, { random, wpm })` is lazy and O(1) memory for any document length.
 - Randomness is injected, so timing runs are reproducible from a seeded RNG in tests.
 - Delivery-specific code stays behind `InputTarget` / the CDP action builder.
-- Mistake generation and correction simulation (`src/typing/mistakes.ts`, `corrections.ts`) are not implemented yet.
+- Mistake generation and correction simulation (`src/typing/mistakes.ts`, `corrections.ts`) are emitted by the generator when `errorRate > 0`; `src/typing/strokeStats.ts` counts only final source characters and tracks mistakes/corrections for delivery.
 
 ## Disclaimer
 

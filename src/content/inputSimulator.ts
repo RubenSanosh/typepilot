@@ -63,6 +63,13 @@ export function createDocsIframeTarget(): InputTarget | null {
       const target = findTarget()
       if (!target) return
 
+      if (stroke.key === 'Backspace') {
+        const init = { key: 'Backspace', code: 'Backspace', keyCode: 8, shiftKey: false }
+        legacyKey(target, 'keydown', init)
+        legacyKey(target, 'keyup', init)
+        return
+      }
+
       if (stroke.char === '\n' || stroke.char === '\t') {
         const key = stroke.char === '\n' ? 'Enter' : 'Tab'
         const keyCode = stroke.char === '\n' ? 13 : 9

@@ -59,10 +59,13 @@ writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
 
 const testText = 'Hello, World! 123\nSecond line: "quoted" & (parens) + café — 🙂'
 const iframeText = 'Iframe fallback: "quoted" & café\nSecond line'
-const reports: Record<'plain' | 'docs', string[]> = { plain: [], docs: [] }
+const typoCdpText = 'A typo check!'
+const typoIframeText = 'Iframe typos!'
+type Fixture = 'plain' | 'docs' | 'typo-cdp' | 'typo-iframe'
+const reports: Record<Fixture, string[]> = { plain: [], docs: [], 'typo-cdp': [], 'typo-iframe': [] }
 
 function recordReport(fixture: string, text: string): void {
-  if (fixture !== 'plain' && fixture !== 'docs') return
+  if (fixture !== 'plain' && fixture !== 'docs' && fixture !== 'typo-cdp' && fixture !== 'typo-iframe') return
   const list = reports[fixture]
   if (list[list.length - 1] !== text) list.push(text)
 }
@@ -91,17 +94,24 @@ const frameHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body
 <div id="target" contenteditable="true" style="min-height:16px;outline:none"></div>
 <script>
 const target = document.getElementById('target');
+const search = window.top.location.search;
+const fixture = search.includes('typo-cdp') ? 'typo-cdp' : search.includes('typo-iframe') ? 'typo-iframe' : 'docs';
 let synthetic = '';
 let syntheticReported = false;
 function report() {
   fetch('/report', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ fixture: 'docs', text: synthetic || target.innerText }),
+    body: JSON.stringify({ fixture, text: synthetic || target.innerText }),
   });
 }
 function append(ch) {
   synthetic += ch;
+  syntheticReported = true;
+  report();
+}
+function erase() {
+  synthetic = Array.from(synthetic).slice(0, -1).join('');
   syntheticReported = true;
   report();
 }
@@ -113,7 +123,8 @@ target.addEventListener('keypress', (event) => {
 });
 target.addEventListener('keydown', (event) => {
   if (event.isTrusted) return;
-  if (event.key === 'Tab') append('\\t');
+  if (event.key === 'Backspace') erase();
+  else if (event.key === 'Tab') append('\\t');
 });
 setInterval(() => {
   if (!syntheticReported) report();
@@ -122,22 +133,23 @@ setInterval(() => {
 </body></html>`
 
 const server = http.createServer((req, res) => {
-  if (req.method === 'GET' && (req.url === '/' || req.url === '/test')) {
+  const pathname = (req.url ?? '').split('?')[0]
+  if (req.method === 'GET' && (pathname === '/' || pathname === '/test')) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(plainHtml)
     return
   }
-  if (req.method === 'GET' && req.url === '/docs') {
+  if (req.method === 'GET' && pathname === '/docs') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(docsHtml)
     return
   }
-  if (req.method === 'GET' && req.url === '/frame') {
+  if (req.method === 'GET' && pathname === '/frame') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(frameHtml)
     return
   }
-  if (req.method === 'POST' && req.url === '/report') {
+  if (req.method === 'POST' && pathname === '/report') {
     let body = ''
     req.on('data', (chunk) => { body += String(chunk) })
     req.on('end', () => {
@@ -246,12 +258,13 @@ async function sendStart(
   tabId: number,
   text: string,
   deliveryMode: 'cdp' | 'iframe',
+  errorRate = 0,
 ): Promise<string> {
   const settings = {
     profileId: 'verify',
     wpmMin: 150,
     wpmMax: 150,
-    errorRate: 0,
+    errorRate,
     pauseFrequency: 0,
     correctionRate: 1,
     deliveryMode,
@@ -269,7 +282,7 @@ async function sendStart(
   )
 }
 
-async function waitForReport(fixture: 'plain' | 'docs', expected: string): Promise<boolean> {
+async function waitForReport(fixture: Fixture, expected: string): Promise<boolean> {
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
     const list = reports[fixture]
@@ -295,21 +308,38 @@ async function waitForStatus(connection: CdpConnection): Promise<string> {
 async function runScenario(
   connection: CdpConnection,
   label: string,
-  fixture: 'plain' | 'docs',
+  fixture: Fixture,
   tabId: number,
   text: string,
   deliveryMode: 'cdp' | 'iframe',
+  errorRate = 0,
 ): Promise<boolean> {
-  const startResponse = await sendStart(connection, tabId, text, deliveryMode)
+  await evaluate(
+    connection,
+    `(async () => { await chrome.tabs.update(${tabId}, { active: true }); })()`,
+  )
+  await sleep(100)
+  const startResponse = await sendStart(connection, tabId, text, deliveryMode, errorRate)
   console.log(`[${label}] start:`, startResponse)
   const typed = await waitForReport(fixture, text)
   const statusRaw = await waitForStatus(connection)
-  const state = (JSON.parse(statusRaw || '{}') as { state?: string }).state
+  const status = JSON.parse(statusRaw || '{}') as {
+    state?: string
+    stats?: { charsTyped?: number; mistakesGenerated?: number; correctionsPerformed?: number }
+  }
+  const state = status.state
+  const stats = status.stats
+  const expectedChars = [...text].length
+  const statsOk =
+    stats?.charsTyped === expectedChars &&
+    (errorRate > 0
+      ? (stats.mistakesGenerated ?? 0) > 0 && stats.correctionsPerformed === stats.mistakesGenerated
+      : stats?.mistakesGenerated === 0 && stats?.correctionsPerformed === 0)
   const list = reports[fixture]
   console.log(`[${label}] expected:`, JSON.stringify(text))
   console.log(`[${label}] actual  :`, JSON.stringify(list[list.length - 1] ?? ''))
   console.log(`[${label}] status  :`, statusRaw)
-  const passed = typed && state === 'done'
+  const passed = typed && state === 'done' && statsOk
   console.log(`[${label}] ${passed ? 'PASS' : 'FAIL'}`)
   await sleep(150)
   return passed
@@ -330,8 +360,12 @@ try {
   if (!extensionId) throw new Error(`Extension failed to load: ${JSON.stringify(loaded)}`)
 
   const popupUrl = `chrome-extension://${extensionId}/src/popup/index.html`
+  const typoCdpUrl = `${docsUrl}?case=typo-cdp`
+  const typoIframeUrl = `${docsUrl}?case=typo-iframe`
   await browser.send('Target.createTarget', { url: popupUrl })
   await browser.send('Target.createTarget', { url: docsUrl })
+  await browser.send('Target.createTarget', { url: typoCdpUrl })
+  await browser.send('Target.createTarget', { url: typoIframeUrl })
   let popupTarget: TargetInfo | undefined
   for (let attempt = 0; attempt < 50 && !popupTarget; attempt += 1) {
     popupTarget = (await listTargets(debugPort)).find((target) => target.type === 'page' && target.url === popupUrl)
@@ -342,8 +376,14 @@ try {
 
   let plainTab: { id: number; url?: string } | undefined
   let docsTab: { id: number; url?: string } | undefined
+  let typoCdpTab: { id: number; url?: string } | undefined
+  let typoIframeTab: { id: number; url?: string } | undefined
   let seenTabs = ''
-  for (let attempt = 0; attempt < 100 && !(plainTab && docsTab); attempt += 1) {
+  for (
+    let attempt = 0;
+    attempt < 100 && !(plainTab && docsTab && typoCdpTab && typoIframeTab);
+    attempt += 1
+  ) {
     seenTabs = String(
       (await evaluate(popup, `(async () => {
         if (typeof chrome === 'undefined' || !chrome.tabs) return '';
@@ -353,15 +393,21 @@ try {
     )
     const tabs = JSON.parse(seenTabs || '[]') as Array<{ id: number; url?: string }>
     plainTab = tabs.find((tab) => (tab.url ?? '').startsWith(pageUrl))
-    docsTab = tabs.find((tab) => (tab.url ?? '').startsWith(docsUrl))
-    if (!(plainTab && docsTab)) await sleep(100)
+    docsTab = tabs.find((tab) => tab.url === docsUrl)
+    typoCdpTab = tabs.find((tab) => tab.url === typoCdpUrl)
+    typoIframeTab = tabs.find((tab) => tab.url === typoIframeUrl)
+    if (!(plainTab && docsTab && typoCdpTab && typoIframeTab)) await sleep(100)
   }
-  if (!plainTab || !docsTab) throw new Error(`Test tabs not found: ${seenTabs}`)
+  if (!plainTab || !docsTab || !typoCdpTab || !typoIframeTab) {
+    throw new Error(`Test tabs not found: ${seenTabs}`)
+  }
 
   const results = [
     await runScenario(popup, 'plain CDP', 'plain', plainTab.id, testText, 'cdp'),
     await runScenario(popup, 'docs-like CDP', 'docs', docsTab.id, testText, 'cdp'),
     await runScenario(popup, 'docs-like iframe fallback', 'docs', docsTab.id, iframeText, 'iframe'),
+    await runScenario(popup, 'docs-like CDP forced typos', 'typo-cdp', typoCdpTab.id, typoCdpText, 'cdp', 1),
+    await runScenario(popup, 'docs-like iframe forced typos', 'typo-iframe', typoIframeTab.id, typoIframeText, 'iframe', 1),
   ]
   if (results.includes(false)) failed = true
 } catch (error) {
