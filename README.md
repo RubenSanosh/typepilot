@@ -32,7 +32,7 @@ Build output goes to `dist/`. `background.js` is an ES module service worker, `p
 1. Run `pnpm build`.
 2. Open `chrome://extensions` in Chrome, enable **Developer mode**, click **Load unpacked**, and select the `dist/` folder.
 3. Open a Google Doc and click inside the document body (place the cursor where text should go).
-4. Click the TypePilot toolbar icon, paste text, choose a profile or adjust WPM / pause frequency / delivery mode, then click **Start typing**.
+4. Click the TypePilot toolbar icon, paste text, choose a profile or adjust WPM / pause frequency / typos / correction speed / delivery mode, then click **Start typing**.
 5. **Stop** cancels at the next keystroke boundary. The popup shows progress, character/word counts, effective WPM, and elapsed time. Settings and the draft text are persisted in `chrome.storage.local`.
 
 If CDP attaches, the popup shows `CDP` and typing should land in the document. If the debugger is unavailable, TypePilot automatically falls back to the iframe path. To use CDP, close Chrome DevTools for the Docs tab before starting (only one debugger can attach to a tab at a time).
@@ -46,7 +46,7 @@ src/background/index.ts      service worker: START/STOP/GET_STATUS, debugger att
 src/background/cdpKeyboard.ts  Keystroke -> CDP Input.dispatchKeyEvent / Input.insertText actions (pure, tested)
 src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts)
 src/content/inputSimulator.ts  Google Docs hidden-iframe synthetic key event target
-src/popup/App.tsx            popup UI: text, profiles, WPM, pause slider, delivery mode, progress/stats
+src/popup/App.tsx            popup UI: text, profiles, WPM, pause slider, typos/correction controls, delivery mode, progress/stats
 src/typing/delays.ts         timing model: intervalForWpm, keystrokeDelay, pauseBefore, gaussian, sampleWpm
 src/typing/engine.ts         lazy keystrokes() generator + planTyping() + toKeystroke()
 src/profiles/index.ts        built-in profiles + normalizeSettings() validation/clamping

@@ -5,8 +5,10 @@ import {
   DEFAULT_SETTINGS,
   MAX_WPM,
   MIN_WPM,
+  TYPO_LEVELS,
   normalizeSettings,
   settingsFromProfile,
+  typoLevelFor,
 } from '../src/profiles/index.ts'
 
 test('default settings come from the natural profile with auto delivery', () => {
@@ -47,4 +49,22 @@ test('unknown profiles and delivery modes fall back safely', () => {
   assert.equal(normalized.profileId, BUILT_IN_PROFILES[0].id)
   assert.equal(normalized.wpmMin, BUILT_IN_PROFILES[0].wpmMin)
   assert.equal(normalized.deliveryMode, 'auto')
+})
+
+test('typo levels map to error rates and profiles span clean to careless', () => {
+  assert.deepEqual(
+    TYPO_LEVELS.map((level) => [level.id, level.errorRate]),
+    [['off', 0], ['few', 0.005], ['natural', 0.015], ['many', 0.05]],
+  )
+  for (const level of TYPO_LEVELS) assert.equal(typoLevelFor(level.errorRate), level.id)
+  assert.equal(typoLevelFor(0.049), 'many')
+  assert.equal(typoLevelFor(0.003), 'few')
+
+  const clean = BUILT_IN_PROFILES.filter((profile) => profile.errorRate === 0)
+  const typo = BUILT_IN_PROFILES.filter((profile) => profile.errorRate > 0)
+  assert.ok(clean.length > 0)
+  assert.ok(typo.length > 0)
+  assert.equal(DEFAULT_SETTINGS.errorRate, settingsFromProfile('natural').errorRate)
+  assert.ok(DEFAULT_SETTINGS.errorRate > 0)
+  assert.equal(settingsFromProfile('careless').errorRate, 0.05)
 })
