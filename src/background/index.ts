@@ -8,6 +8,7 @@ import type {
   TypingStats,
 } from '../types/index.ts'
 import { keystrokes } from '../typing/engine.ts'
+import { createStrokeCounter, type StrokeCounts } from '../typing/strokeStats.ts'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../profiles/index.ts'
 import { actionsForStroke, type CdpInputAction } from './cdpKeyboard.ts'
 
@@ -47,20 +48,16 @@ function setStatus(status: StatusResponse, broadcastState = true): void {
   })
 }
 
-function computeStats(
-  startedAt: number,
-  charsTyped: number,
-  wordsTyped: number,
-): TypingStats {
+function computeStats(startedAt: number, counts: StrokeCounts): TypingStats {
   const sessionDuration = performance.now() - startedAt
   const minutes = sessionDuration / 60_000
   return {
     sessionDuration,
-    charsTyped,
-    wordsTyped,
-    mistakesGenerated: 0,
-    correctionsPerformed: 0,
-    effectiveWpm: minutes > 0 ? charsTyped / 5 / minutes : 0,
+    charsTyped: counts.charsTyped,
+    wordsTyped: counts.wordsTyped,
+    mistakesGenerated: counts.mistakesGenerated,
+    correctionsPerformed: counts.correctionsPerformed,
+    effectiveWpm: minutes > 0 ? counts.charsTyped / 5 / minutes : 0,
   }
 }
 
@@ -139,8 +136,8 @@ async function runCdp(
   settings: TypingSettings,
 ): Promise<void> {
   const startedAt = performance.now()
-  let charsTyped = 0
-  let wordsTyped = 0
+  const counter = createStrokeCounter()
+  let broadcastAt = 0
 
   try {
     await activateTab(run.tabId)
@@ -161,19 +158,17 @@ async function runCdp(
         await dispatchInput(run.tabId, action)
       }
 
-      charsTyped += 1
-      if (stroke.char === ' ') wordsTyped += 1
-
-      if (charsTyped % 25 === 0) {
-        const stats = computeStats(startedAt, charsTyped, wordsTyped)
+      const counts = counter.record(stroke)
+      if (counts.charsTyped >= broadcastAt + 25) {
+        broadcastAt = counts.charsTyped
+        const stats = computeStats(startedAt, counts)
         lastStatus = { ...lastStatus, stats }
         broadcast({ type: 'STATS_UPDATE', payload: { stats, totalChars: run.totalChars } })
       }
     }
 
-    if (!run.stopRequested && charsTyped > 0) wordsTyped += 1
-
-    const stats = computeStats(startedAt, charsTyped, wordsTyped)
+    const finalCounts = counter.finish(!run.stopRequested)
+    const stats = computeStats(startedAt, finalCounts)
     broadcast({ type: 'STATS_UPDATE', payload: { stats, totalChars: run.totalChars } })
 
     if (run.errorMessage) {
@@ -188,14 +183,14 @@ async function runCdp(
       const state: TypingState = run.stopRequested ? 'stopped' : 'done'
       setStatus({
         state,
-        message: run.stopRequested ? 'Stopped' : `Typed ${charsTyped} characters`,
+        message: run.stopRequested ? 'Stopped' : `Typed ${finalCounts.charsTyped} characters`,
         totalChars: run.totalChars,
         deliveryMode: 'cdp',
         stats,
       })
     }
   } catch (error) {
-    const stats = computeStats(startedAt, charsTyped, wordsTyped)
+    const stats = computeStats(startedAt, counter.counts())
     const message = error instanceof Error ? error.message : 'Typing failed'
     setStatus({
       state: 'error',
