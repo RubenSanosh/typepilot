@@ -6,7 +6,7 @@ export const BUILT_IN_PROFILES: TypingProfile[] = [
     name: 'Natural',
     wpmMin: 55,
     wpmMax: 75,
-    errorRate: 0,
+    errorRate: 0.015,
     pauseFrequency: 0.3,
     correctionRate: 1,
   },
@@ -24,11 +24,39 @@ export const BUILT_IN_PROFILES: TypingProfile[] = [
     name: 'Brisk',
     wpmMin: 80,
     wpmMax: 110,
-    errorRate: 0,
+    errorRate: 0.005,
     pauseFrequency: 0.2,
     correctionRate: 1,
   },
+  {
+    id: 'careless',
+    name: 'Careless',
+    wpmMin: 50,
+    wpmMax: 75,
+    errorRate: 0.05,
+    pauseFrequency: 0.35,
+    correctionRate: 0.5,
+  },
 ]
+
+export const TYPO_LEVELS = [
+  { id: 'off', label: 'Off', errorRate: 0 },
+  { id: 'few', label: 'Few', errorRate: 0.005 },
+  { id: 'natural', label: 'Natural', errorRate: 0.015 },
+  { id: 'many', label: 'Many', errorRate: 0.05 },
+] as const
+
+export type TypoLevelId = (typeof TYPO_LEVELS)[number]['id']
+
+export function typoLevelFor(errorRate: number): TypoLevelId {
+  let closest: (typeof TYPO_LEVELS)[number] = TYPO_LEVELS[0]
+  for (const level of TYPO_LEVELS) {
+    if (Math.abs(level.errorRate - errorRate) < Math.abs(closest.errorRate - errorRate)) {
+      closest = level
+    }
+  }
+  return closest.id
+}
 
 export const DEFAULT_SETTINGS: TypingSettings = {
   ...settingsFromProfile('natural'),

@@ -13,8 +13,10 @@ import {
   DEFAULT_SETTINGS,
   MAX_WPM,
   MIN_WPM,
+  TYPO_LEVELS,
   normalizeSettings,
   settingsFromProfile,
+  typoLevelFor,
 } from '../profiles/index.ts'
 import { loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
 
@@ -135,6 +137,12 @@ export default function App() {
     const value = Number(raw)
     if (!Number.isFinite(value)) return
     updateSettings({ [field]: value, profileId: 'custom' } as Partial<TypingSettings>)
+  }
+
+  function chooseTypoLevel(levelId: string): void {
+    const level = TYPO_LEVELS.find((candidate) => candidate.id === levelId)
+    if (!level) return
+    updateSettings({ errorRate: level.errorRate, profileId: 'custom' })
   }
 
   function clampWpm(): void {
@@ -298,6 +306,37 @@ export default function App() {
         />
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+        <div>
+          <label style={labelStyle} htmlFor="typos">Typos</label>
+          <select
+            id="typos"
+            value={typoLevelFor(settings.errorRate)}
+            onChange={(event) => chooseTypoLevel(event.target.value)}
+            style={inputStyle}
+          >
+            {TYPO_LEVELS.map((level) => (
+              <option key={level.id} value={level.id}>{level.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label style={labelStyle} htmlFor="correction">
+            Correction speed: {Math.round(settings.correctionRate * 100)}%
+          </label>
+          <input
+            id="correction"
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={settings.correctionRate}
+            onChange={(event) => updateSettings({ correctionRate: Number(event.target.value), profileId: 'custom' })}
+            style={{ width: '100%' }}
+          />
+        </div>
+      </div>
+
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <button
           type="button"
@@ -333,6 +372,12 @@ export default function App() {
           <div>{stats.wordsTyped} words</div>
           <div>{formatNumber(stats.effectiveWpm, 1)} wpm</div>
           <div>{formatSeconds(stats.sessionDuration)}</div>
+        </div>
+      )}
+
+      {stats && (stats.mistakesGenerated > 0 || stats.correctionsPerformed > 0) && (
+        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>
+          {stats.mistakesGenerated} typos, {stats.correctionsPerformed} corrected
         </div>
       )}
 
