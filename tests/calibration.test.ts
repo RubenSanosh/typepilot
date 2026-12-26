@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM, normalizeSettings } from '../src/profiles/index.ts'
+import { loadCalibration, saveCalibration } from '../src/storage/api.ts'
+import {
+  CALIBRATION_VERSION,
+  MIN_CALIBRATION_SAMPLES,
+  PAUSE_THRESHOLD_MS,
+  applyCalibration,
+  buildCalibrationProfile,
+  calibrationTiming,
+  normalizeCalibration,
+  wpmForIntervalMs,
+  type CalibrationEvent,
+} from '../src/typing/calibration.ts'
+
+function eventsFromIntervals(intervals: number[], chars = 'a'): CalibrationEvent[] {
+  const events: CalibrationEvent[] = []
+  let at = 0
+  for (let i = 0; i <= intervals.length; i += 1) {
+    events.push({ char: chars[i % chars.length], at })
+    if (i < intervals.length) at += intervals[i]
+  }
+  return events
+}
+
+test('wpmForIntervalMs maps 100 ms to 120 WPM and 200 ms to 60 WPM', () => {
+  assert.equal(wpmForIntervalMs(100), 120)
+  assert.equal(wpmForIntervalMs(200), 60)
+})
+
+test('buildCalibrationProfile returns null for too few valid intervals', () => {
+  const sparse = eventsFromIntervals(
+    Array.from({ length: MIN_CALIBRATION_SAMPLES - 1 }, () => 100),
+  )
+  assert.equal(buildCalibrationProfile(sparse), null)
+  assert.equal(buildCalibrationProfile([]), null)
+  assert.equal(buildCalibrationProfile(eventsFromIntervals([0, -5, Number.NaN])), null)
+})
+
+test('buildCalibrationProfile derives median, percentiles and WPM bounds deterministically', () => {
+  const intervals = [100, 100, 100, 100, 100, 200, 200, 200, 200, 200]
+  const events = eventsFromIntervals(intervals)
+  const profile = buildCalibrationProfile(events, 1234)
+  assert.deepEqual(profile, buildCalibrationProfile(events, 1234))
+
+  assert.ok(profile)
+  assert.equal(profile.version, CALIBRATION_VERSION)
+  assert.equal(profile.capturedAt, 1234)
+  assert.equal(profile.samples, intervals.length)
+  assert.equal(profile.medianIntervalMs, 150)
+  assert.equal(profile.p10IntervalMs, 100)
+  assert.equal(profile.p90IntervalMs, 200)
+  assert.equal(profile.wpmMin, 60)
+  assert.equal(profile.wpmMax, 120)
+  assert.equal(profile.errorRate, 0)
+  assert.equal(profile.pauseFrequency, 0)
+})
+
+test('buildCalibrationProfile excludes thinking pauses and counts backspaces and pauses', () => {
+  const intervals = [
+    ...Array.from({ length: 12 }, () => 100),
+    PAUSE_THRESHOLD_MS,
+    150,
+  ]
+  const events = eventsFromIntervals(intervals, 'abcdef')
+  events.push({ char: '\b', at: events[events.length - 1].at + 120 })
+  events.push({ char: 'Backspace', at: events[events.length - 1].at + 120 })
+
+  const profile = buildCalibrationProfile(events)
+  assert.ok(profile)
+  assert.equal(profile.samples, intervals.length + 1)
+  assert.equal(profile.medianIntervalMs, 100)
+  assert.equal(profile.p90IntervalMs, 120)
+  assert.equal(profile.pauseFrequency, 0.063)
+  assert.equal(profile.errorRate, 0.133)
+})
+
+test('buildCalibrationProfile clamps extreme intervals into WPM bounds', () => {
+  const fast = buildCalibrationProfile(eventsFromIntervals(Array.from({ length: 20 }, () => 1)))
+  assert.ok(fast)
+  assert.equal(fast.wpmMax, MAX_WPM)
+  assert.equal(fast.wpmMin, MAX_WPM)
+
+  const slow = buildCalibrationProfile(
+    eventsFromIntervals(Array.from({ length: 20 }, () => PAUSE_THRESHOLD_MS - 1)),
+  )
+  assert.ok(slow)
+  assert.equal(slow.wpmMin, 8)
+  assert.equal(slow.wpmMax, 8)
+})
+
+test('normalizeCalibration validates, clamps and repairs stored profiles', () => {
+  assert.equal(normalizeCalibration(null), null)
+  assert.equal(normalizeCalibration({}), null)
+  assert.equal(normalizeCalibration({ version: 2, samples: 20 }), null)
+  assert.equal(
+    normalizeCalibration({
+      version: CALIBRATION_VERSION,
+      capturedAt: 0,
+      samples: 3,
+      medianIntervalMs: 100,
+      p10IntervalMs: 80,
+      p90IntervalMs: 150,
+      wpmMin: 80,
+      wpmMax: 150,
+      errorRate: 0,
+      pauseFrequency: 0,
+    }),
+    null,
+  )
+
+  const repaired = normalizeCalibration({
+    version: CALIBRATION_VERSION,
+    capturedAt: 99,
+    samples: 25,
+    medianIntervalMs: 100,
+    p10IntervalMs: -4,
+    p90IntervalMs: 400,
+    wpmMin: 900,
+    wpmMax: 2,
+    errorRate: 5,
+    pauseFrequency: -1,
+  })
+  assert.ok(repaired)
+  assert.equal(repaired.wpmMin, MIN_WPM)
+  assert.equal(repaired.wpmMax, MAX_WPM)
+  assert.equal(repaired.errorRate, 1)
+  assert.equal(repaired.pauseFrequency, 0)
+  assert.equal(repaired.p10IntervalMs, 0)
+})
+
+test('calibrationTiming exposes only the typing timing fields', () => {
+  const events = eventsFromIntervals(Array.from({ length: 20 }, () => 150))
+  const profile = buildCalibrationProfile(events)
+  assert.ok(profile)
+  assert.deepEqual(calibrationTiming(profile), {
+    wpmMin: 80,
+    wpmMax: 80,
+    errorRate: 0,
+    pauseFrequency: 0,
+  })
+})
+
+test('applyCalibration swaps in calibrated timing and keeps the other settings', () => {
+  const events = eventsFromIntervals(Array.from({ length: 10 }, () => 100), 'abcdef')
+  events.push({ char: '\b', at: events[events.length - 1].at + 120 })
+  const profile = buildCalibrationProfile(events)
+  assert.ok(profile)
+
+  const applied = applyCalibration(
+    normalizeSettings({ profileId: 'careful', correctionRate: 0.4, deliveryMode: 'cdp' }),
+    profile,
+  )
+  assert.equal(applied.profileId, CALIBRATED_PROFILE_ID)
+  assert.equal(applied.wpmMin, profile.wpmMin)
+  assert.equal(applied.wpmMax, profile.wpmMax)
+  assert.equal(applied.errorRate, profile.errorRate)
+  assert.equal(applied.pauseFrequency, profile.pauseFrequency)
+  assert.equal(applied.correctionRate, 0.4)
+  assert.equal(applied.deliveryMode, 'cdp')
+
+  const stored = normalizeSettings(applied)
+  assert.deepEqual(stored, applied)
+})
+
+test('calibration storage round-trips profiles and ignores corrupt values', async () => {
+  const store: Record<string, unknown> = {}
+  const globals = globalThis as { chrome?: unknown }
+  const previous = globals.chrome
+  globals.chrome = {
+    storage: {
+      local: {
+        get: async (keys: string[]) =>
+          Object.fromEntries(keys.map((key) => [key, store[key]])),
+        set: async (values: Record<string, unknown>) => {
+          Object.assign(store, values)
+        },
+      },
+    },
+  }
+  try {
+    assert.equal(await loadCalibration(), null)
+
+    const profile = buildCalibrationProfile(
+      eventsFromIntervals(Array.from({ length: 20 }, () => 150)),
+      77,
+    )
+    assert.ok(profile)
+    await saveCalibration(profile)
+    assert.deepEqual(store['typepilot.calibration'], profile)
+    assert.deepEqual(await loadCalibration(), profile)
+
+    store['typepilot.calibration'] = { version: CALIBRATION_VERSION, samples: 1 }
+    assert.equal(await loadCalibration(), null)
+
+    await saveCalibration({ ...profile, samples: 2 })
+    assert.deepEqual(store['typepilot.calibration'], { version: CALIBRATION_VERSION, samples: 1 })
+
+    await saveCalibration(profile)
+    assert.deepEqual(await loadCalibration(), profile)
+  } finally {
+    globals.chrome = previous
+  }
+})

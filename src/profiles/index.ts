@@ -63,6 +63,7 @@ export const DEFAULT_SETTINGS: TypingSettings = {
   deliveryMode: 'auto',
 }
 
+export const CALIBRATED_PROFILE_ID = 'calibrated'
 export const MIN_WPM = 5
 export const MAX_WPM = 200
 
@@ -102,6 +103,7 @@ export function normalizeSettings(input: Partial<TypingSettings> | undefined | n
   const profileId =
     requestedProfileId &&
     (requestedProfileId === 'custom' ||
+      requestedProfileId === CALIBRATED_PROFILE_ID ||
       BUILT_IN_PROFILES.some((profile) => profile.id === requestedProfileId))
       ? requestedProfileId
       : base.profileId
