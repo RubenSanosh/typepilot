@@ -1,10 +1,22 @@
-import type { MistakeType, TypingSettings } from '../types/index.ts'
-import { keystrokeDelay, pauseBefore, sampleWpm, type Rng } from './delays.ts'
+﻿import type { MistakeType, TypingSettings } from '../types/index.ts'
+import {
+  expectedKeystrokeDelay,
+  expectedPauseBefore,
+  intervalForWpm,
+  keystrokeDelay,
+  pauseBefore,
+  sampleWpm,
+  type Rng,
+} from './delays.ts'
 import { chooseMistake } from './mistakes.ts'
-import { planCorrection } from './corrections.ts'
+import { expectedNoticeMs, planCorrection } from './corrections.ts'
 
 const UNSHIFTED = "`1234567890-=[]\\;',./"
 const SHIFTED = '~!@#$%^&*()_+{}|:"<>?'
+const MISTAKE_TARGET = /^[A-Za-z0-9]$/
+const MAX_BASE_WPM = 400
+// Empirical extra strokes per mistake (wrong chars, backspaces, and retyped chars).
+const MISTAKE_EXTRA_STROKES = 4.1
 
 export interface Keystroke {
   char: string
@@ -22,13 +34,71 @@ export interface TypingPlanOptions {
   wpm?: number
 }
 
+function aimWpm(settings: TypingSettings, targetWpm: number): number {
+  const lo = Math.min(settings.wpmMin, settings.wpmMax)
+  const hi = Math.max(settings.wpmMin, settings.wpmMax)
+  // Aim slightly above the sampled target so natural jitter rarely lands under the minimum.
+  return Math.min(hi, targetWpm + (hi - lo) * 0.15)
+}
+
+function compensatedWpm(text: string, settings: TypingSettings, targetWpm: number): number {
+  if (!(targetWpm > 0) || text.length === 0) return targetWpm
+
+  const noticeMs = expectedNoticeMs(settings.correctionRate)
+  let totalSlow = 0
+  let totalFast = 0
+  let chars = 0
+  let eligible = 0
+  let prev: string | null = null
+  let offset = 0
+  let strokeIndex = 0
+
+  while (offset < text.length) {
+    const codePoint = text.codePointAt(offset)
+    if (codePoint === undefined) break
+    const char = String.fromCodePoint(codePoint)
+    if (char !== '\r') {
+      const pause = expectedPauseBefore(prev, settings.pauseFrequency)
+      totalSlow += expectedKeystrokeDelay(prev, char, 60) + pause
+      totalFast += expectedKeystrokeDelay(prev, char, 120) + pause
+      chars += 1
+      if (strokeIndex > 0 && offset + char.length < text.length && MISTAKE_TARGET.test(char)) {
+        eligible += 1
+      }
+      prev = char
+      strokeIndex += 1
+    }
+    offset += char.length
+  }
+  if (chars === 0) return targetWpm
+
+  const errorRate = Math.min(1, Math.max(0, settings.errorRate))
+  if (errorRate > 0) {
+    const paid = eligible * errorRate
+    totalSlow += paid * (MISTAKE_EXTRA_STROKES * intervalForWpm(60) + noticeMs)
+    totalFast += paid * (MISTAKE_EXTRA_STROKES * intervalForWpm(120) + noticeMs)
+  }
+
+  const meanSlow = totalSlow / chars
+  const meanFast = totalFast / chars
+  const slope = (meanSlow - meanFast) * 120
+  const constant = meanSlow - slope / 60
+  const remaining = intervalForWpm(targetWpm) - constant
+  if (!(slope > 0) || remaining <= 0) return MAX_BASE_WPM
+  return Math.min(MAX_BASE_WPM, Math.max(1, slope / remaining))
+}
+
 export function* keystrokes(
   text: string,
   settings: TypingSettings,
   options: TypingPlanOptions = {},
 ): Generator<Keystroke> {
   const random = options.random ?? Math.random
-  const wpm = options.wpm ?? sampleWpm(settings, random)
+  const targetWpm = options.wpm ?? sampleWpm(settings, random)
+  const wpm =
+    options.wpm !== undefined
+      ? options.wpm
+      : compensatedWpm(text, settings, aimWpm(settings, targetWpm))
 
   let prev: string | null = null
   let index = 0

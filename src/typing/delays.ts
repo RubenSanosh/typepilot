@@ -5,6 +5,11 @@ const CHARS_PER_WORD = 5
 const SIGMA = 0.42
 const MIN_INTERVAL = 8
 const MAX_INTERVAL = 1500
+const NEWLINE_PAUSE_MIN = 900
+const NEWLINE_PAUSE_SPAN = 1700
+const THINKING_PAUSE_MEAN = 0.06 * 3500 + 0.19 * 1350 + 0.75 * 575
+const SENTENCE_PAUSE_MEAN = 390
+const SOFT_BREAK_PAUSE_MEAN = 170
 
 const FAST_DIGRAPHS = new Set([
   'th', 'he', 'in', 'er', 'an', 're', 'on', 'at', 'en', 'nd', 'ti', 'es', 'or',
@@ -47,11 +52,11 @@ export function sampleWpm(
   return lo + random() * (hi - lo)
 }
 
-export function keystrokeDelay(
+function medianBeforeJitter(
   prev: string | null,
   next: string,
   wpm: number,
-  random: Rng = Math.random,
+  random: Rng,
 ): number {
   let median = intervalForWpm(wpm)
 
@@ -76,9 +81,38 @@ export function keystrokeDelay(
   if (EMOJI.test(next)) median += 180 + random() * 320
   if (RARE_LETTERS.includes(next.toLowerCase())) median *= 1.12
 
+  return median
+}
+
+export function expectedKeystrokeDelay(
+  prev: string | null,
+  next: string,
+  wpm: number,
+): number {
+  return medianBeforeJitter(prev, next, wpm, () => 0.5)
+}
+
+export function keystrokeDelay(
+  prev: string | null,
+  next: string,
+  wpm: number,
+  random: Rng = Math.random,
+): number {
+  const median = medianBeforeJitter(prev, next, wpm, random)
   // Without the sigma²/2 shift the lognormal mean overshoots and typing runs slow.
   const jitter = Math.exp(SIGMA * gaussian(random) - (SIGMA * SIGMA) / 2)
   return clamp(median * jitter, MIN_INTERVAL, MAX_INTERVAL)
+}
+
+export function expectedPauseBefore(prev: string | null, pauseFrequency: number): number {
+  if (prev === null) return 0
+
+  let pause = 0
+  if (prev === ' ' && pauseFrequency > 0) pause += pauseFrequency * THINKING_PAUSE_MEAN
+  if (prev === '\n') pause += NEWLINE_PAUSE_MIN + NEWLINE_PAUSE_SPAN / 2
+  if (SENTENCE_END.includes(prev)) pause += SENTENCE_PAUSE_MEAN
+  if (SOFT_BREAK.includes(prev)) pause += SOFT_BREAK_PAUSE_MEAN
+  return pause
 }
 
 export function pauseBefore(
@@ -90,7 +124,7 @@ export function pauseBefore(
 
   let pause = 0
   if (prev === ' ' && random() < pauseFrequency) pause += thinkingPause(random)
-  if (prev === '\n') pause += 180 + random() * 520
+  if (prev === '\n') pause += NEWLINE_PAUSE_MIN + random() * NEWLINE_PAUSE_SPAN
   if (SENTENCE_END.includes(prev)) pause += sentencePause(random)
   if (SOFT_BREAK.includes(prev)) pause += 80 + random() * 180
   return pause

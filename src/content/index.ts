@@ -3,11 +3,20 @@ import { keystrokes } from '../typing/engine.ts'
 import { createStrokeCounter, type StrokeCounts } from '../typing/strokeStats.ts'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../profiles/index.ts'
 import { createDocsIframeTarget, type InputTarget } from './inputSimulator.ts'
+import { isKillSwitchEvent } from './killSwitch.ts'
 
 let running = false
 let stopRequested = false
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function waitUntil(deadline: number): Promise<void> {
+  while (!stopRequested) {
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) break
+    await sleep(Math.min(remaining, 50))
+  }
+}
 
 function post(message: ExtensionMessage): void {
   chrome.runtime.sendMessage(message).catch(() => {
@@ -15,15 +24,28 @@ function post(message: ExtensionMessage): void {
   })
 }
 
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!isKillSwitchEvent(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    stopRequested = true
+    post({ type: 'STOP_TYPING' })
+  },
+  true,
+)
+
 async function runTyping(
   target: InputTarget,
   text: string,
   settings: TypingSettings,
 ): Promise<void> {
-  const startedAt = performance.now()
+  let startedAt = performance.now()
   const totalChars = [...text].length
   const counter = createStrokeCounter()
   let broadcastAt = 0
+  let plannedAt: number | null = null
 
   const stats = (counts: StrokeCounts): TypingStats => {
     const sessionDuration = performance.now() - startedAt
@@ -40,8 +62,13 @@ async function runTyping(
 
   try {
     for (const stroke of keystrokes(text, settings)) {
+      if (plannedAt === null) {
+        startedAt = performance.now()
+        plannedAt = startedAt
+      }
+      plannedAt += stroke.delayMs
       if (stopRequested) break
-      await sleep(stroke.delayMs)
+      await waitUntil(plannedAt)
       if (stopRequested) break
       target.press(stroke)
       const counts = counter.record(stroke)

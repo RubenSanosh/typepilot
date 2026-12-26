@@ -23,7 +23,7 @@ pnpm lint     # eslint
 pnpm verify   # headless-Chrome E2E against dist/ (run build first; Node 22.18+)
 ```
 
-`pnpm verify` loads the built extension in headless Chrome and checks five exact-output scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, iframe-fallback typing through the content script, and forced-typo (`errorRate: 1`) CDP and iframe-fallback runs that also assert the final stats. Set `CHROME_PATH` if Chrome is not in a standard location.
+`pnpm verify` loads the built extension in headless Chrome and checks the popup terms gate (with embedded EULA, Privacy Policy, and Website Disclaimer), typo slider, button colors, and kill-switch hint; it then checks seven scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, iframe-fallback typing through the content script, forced-typo (`errorRate: 1`) CDP and iframe-fallback runs that also assert the final stats, and CDP plus iframe-fallback runs stopped by the page-level kill switch. Set `CHROME_PATH` if Chrome is not in a standard location.
 
 Build output goes to `dist/`. `background.js` is an ES module service worker, `popup.js` is loaded by the popup page, and `content.js` is a self-contained classic script.
 
@@ -32,8 +32,11 @@ Build output goes to `dist/`. `background.js` is an ES module service worker, `p
 1. Run `pnpm build`.
 2. Open `chrome://extensions` in Chrome, enable **Developer mode**, click **Load unpacked**, and select the `dist/` folder.
 3. Open a Google Doc and click inside the document body (place the cursor where text should go).
-4. Click the TypePilot toolbar icon, paste text, choose a profile or adjust WPM / pause frequency / typos / correction speed / delivery mode, then click **Start typing**.
-5. **Stop** cancels at the next keystroke boundary. The popup shows progress, character/word counts, effective WPM, and elapsed time. Settings and the draft text are persisted in `chrome.storage.local`.
+4. Click the TypePilot toolbar icon, read the terms notice, and click **I Agree** to continue.
+5. Paste text, choose a profile or adjust WPM / pause frequency / typo percentage / correction speed / delivery mode, then click **Start typing**.
+6. **Stop** (or press **Alt+Shift+X** while a Doc is focused, even with the popup closed) cancels at the next keystroke boundary. The popup shows progress, character/word counts, effective WPM, and elapsed time. Settings and the draft text are persisted in `chrome.storage.local`.
+
+Timing compensates for pauses, typos, and new-line thinking pauses so effective speed stays close to the chosen WPM range. Typos include adjacent-key errors on letters and top-row digits (`1234567890`), never numpad neighbors; corrections always restore the exact source text.
 
 If CDP attaches, the popup shows `CDP` and typing should land in the document. If the debugger is unavailable, TypePilot automatically falls back to the iframe path. To use CDP, close Chrome DevTools for the Docs tab before starting (only one debugger can attach to a tab at a time).
 
@@ -41,18 +44,21 @@ If CDP attaches, the popup shows `CDP` and typing should land in the document. I
 
 ```
 public/manifest.json         MV3 manifest: debugger/storage/activeTab, docs.google.com host permission,
-                             module service worker, popup, content script
+                             module service worker, popup, content script, Alt+Shift+X stop command
+legal/                       EULA, Privacy Policy, Website Disclaimer, legal review notes
 src/background/index.ts      service worker: START/STOP/GET_STATUS, debugger attach/detach, typing loop, stats
 src/background/cdpKeyboard.ts  Keystroke -> CDP Input.dispatchKeyEvent / Input.insertText actions (pure, tested)
-src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts)
+src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts, kill switch listener)
+src/content/killSwitch.ts    Alt+Shift+X kill-switch key matcher
 src/content/inputSimulator.ts  Google Docs hidden-iframe synthetic key event target
-src/popup/App.tsx            popup UI: text, profiles, WPM, pause slider, typos/correction controls, delivery mode, progress/stats
-src/typing/delays.ts         timing model: intervalForWpm, keystrokeDelay, pauseBefore, gaussian, sampleWpm
-src/typing/engine.ts         lazy keystrokes() generator + planTyping() + toKeystroke()
+src/popup/App.tsx            popup UI: terms gate (embedded legal docs), text, profiles, WPM, pause slider, typo-rate slider, correction speed, delivery mode, Start/Stop, progress/stats
+src/typing/delays.ts         timing model: intervalForWpm, keystrokeDelay, pauseBefore (incl. new-line thinking), gaussian, sampleWpm
+src/typing/engine.ts         lazy keystrokes() generator + planTyping() + toKeystroke(), target-WPM compensation
+src/typing/mistakes.ts       QWERTY neighbors for letters + top-row digits, chooseMistake()
 src/profiles/index.ts        built-in profiles + normalizeSettings() validation/clamping
-src/storage/api.ts           chrome.storage.local settings/draft persistence
+src/storage/api.ts           chrome.storage.local settings/draft/calibration persistence
 src/types/index.ts           shared message/settings/stats types
-tests/                       node:test unit tests (typing, CDP key actions, settings normalization)
+tests/                       node:test unit tests (typing, CDP key actions, settings normalization, mistakes, kill switch)
 ```
 
 ## Notes

@@ -12,6 +12,14 @@ const IMMEDIATE_MAX_MS = 450
 const DELAYED_MIN_MS = 400
 const DELAYED_MAX_MS = 1200
 
+export function expectedNoticeMs(correctionRate: number): number {
+  const skill = Math.min(1, Math.max(0, correctionRate))
+  const immediateChance = 0.3575 + 0.45 * skill
+  const immediateMean = IMMEDIATE_MIN_MS + ((IMMEDIATE_MAX_MS - IMMEDIATE_MIN_MS) * (1 - 0.4 * skill)) / 2
+  const delayedMean = DELAYED_MIN_MS + ((DELAYED_MAX_MS - DELAYED_MIN_MS) * (1 - 0.3 * skill)) / 2
+  return immediateChance * immediateMean + (1 - immediateChance) * delayedMean
+}
+
 // correctionRate is a speed/consistency knob: higher catches mistakes sooner
 // and shortens the pause before Backspace.
 export function planCorrection(

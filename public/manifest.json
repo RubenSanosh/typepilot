@@ -11,6 +11,14 @@
   "host_permissions": [
     "https://docs.google.com/*"
   ],
+  "commands": {
+    "stop-typing": {
+      "suggested_key": {
+        "default": "Alt+Shift+X"
+      },
+      "description": "Stop TypePilot typing"
+    }
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
