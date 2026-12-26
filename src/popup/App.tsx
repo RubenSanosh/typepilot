@@ -10,6 +10,7 @@ import type {
 } from '../types/index.ts'
 import {
   BUILT_IN_PROFILES,
+  CALIBRATED_PROFILE_ID,
   DEFAULT_SETTINGS,
   MAX_WPM,
   MIN_WPM,
@@ -18,7 +19,12 @@ import {
   settingsFromProfile,
   typoLevelFor,
 } from '../profiles/index.ts'
-import { loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
+import { loadCalibration, loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
+import {
+  applyCalibration,
+  resolveCalibrationSettings,
+  type CalibrationProfile,
+} from '../typing/calibration.ts'
 
 const STATE_LABELS: Record<TypingState, string> = {
   idle: 'Idle',
@@ -57,13 +63,21 @@ export default function App() {
   const [stats, setStats] = useState<TypingStats | null>(null)
   const [totalChars, setTotalChars] = useState(0)
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | undefined>()
+  const [calibration, setCalibration] = useState<CalibrationProfile | null>(null)
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const [storedSettings, storedDraft] = await Promise.all([loadSettings(), loadDraft()])
+      const [storedSettings, storedDraft, storedCalibration] = await Promise.all([
+        loadSettings(),
+        loadDraft(),
+        loadCalibration(),
+      ])
       if (cancelled) return
-      setSettings(storedSettings)
+      const resolvedSettings = resolveCalibrationSettings(storedSettings, storedCalibration)
+      if (resolvedSettings !== storedSettings) void saveSettings(resolvedSettings)
+      setSettings(resolvedSettings)
+      setCalibration(storedCalibration)
       setText(storedDraft)
       setLoaded(true)
       try {
@@ -127,6 +141,10 @@ export default function App() {
   function chooseProfile(profileId: string): void {
     if (profileId === 'custom') {
       updateSettings({ profileId: 'custom' })
+      return
+    }
+    if (profileId === CALIBRATED_PROFILE_ID) {
+      if (calibration) updateSettings(applyCalibration(settings, calibration))
       return
     }
     const base = settingsFromProfile(profileId)
@@ -200,9 +218,12 @@ export default function App() {
 
   const running = state === 'running'
   const progress = totalChars > 0 && stats ? Math.min(100, (stats.charsTyped / totalChars) * 100) : 0
-  const profileValue = BUILT_IN_PROFILES.some((profile) => profile.id === settings.profileId)
-    ? settings.profileId
-    : 'custom'
+  const profileValue =
+    settings.profileId === CALIBRATED_PROFILE_ID && calibration
+      ? CALIBRATED_PROFILE_ID
+      : BUILT_IN_PROFILES.some((profile) => profile.id === settings.profileId)
+        ? settings.profileId
+        : 'custom'
 
   return (
     <div
@@ -243,6 +264,9 @@ export default function App() {
             {BUILT_IN_PROFILES.map((profile) => (
               <option key={profile.id} value={profile.id}>{profile.name}</option>
             ))}
+            {calibration && (
+              <option value={CALIBRATED_PROFILE_ID}>My typing</option>
+            )}
             <option value="custom">Custom</option>
           </select>
         </div>
