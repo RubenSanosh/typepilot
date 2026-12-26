@@ -25,16 +25,62 @@ test('adjacentKey picks a QWERTY neighbor and preserves case', () => {
   }
 })
 
-test('chooseMistake never fires on whitespace, non-letters, edges, or errorRate 0', () => {
+test('adjacentKey uses top-row digit neighbors only, never numpad neighbors', () => {
+  const topRow = '1234567890'
+  for (let i = 0; i < topRow.length; i += 1) {
+    const digit = topRow[i]
+    const allowed = [topRow[i - 1], topRow[i + 1]].filter(Boolean)
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const neighbor = adjacentKey(digit, mulberry32(seed * 131 + i))
+      assert.ok(allowed.includes(neighbor), `${digit} -> ${neighbor}`)
+      assert.match(neighbor, /^[0-9]$/)
+      assert.notEqual(neighbor, digit)
+    }
+  }
+  assert.equal(adjacentKey('1', () => 0), '2')
+  assert.equal(adjacentKey('5', () => 0), '4')
+  assert.equal(adjacentKey('0', () => 0.999), '9')
+  assert.ok(!['4', '5'].includes(adjacentKey('1', () => 0)))
+})
+
+test('chooseMistake never fires on whitespace, punctuation, non-ASCII, edges, or errorRate 0', () => {
   const text = 'a b\nc\td1!é🙂x'
   const always = () => 0
   assert.equal(chooseMistake(text, 2, 0, always), null)
   assert.equal(chooseMistake(text, 0, 1, always), null)
   assert.equal(chooseMistake(text, text.length - 1, 1, always), null)
-  for (const index of [1, 3, 5, 7, 8, 9, 10]) {
+  for (const index of [1, 3, 5, 8, 9, 10]) {
     assert.equal(chooseMistake(text, index, 1, always), null, `index ${index}`)
   }
   assert.notEqual(chooseMistake(text, 2, 1, always), null)
+  assert.notEqual(chooseMistake(text, 7, 1, always), null)
+})
+
+test('chooseMistake generates top-row adjacent digit errors on numeric text', () => {
+  const topRow = '1234567890'
+  const text = 'x 1234567890 9876543210 y'
+  let adjacentDigitMistakes = 0
+  for (let seed = 1; seed <= 120; seed += 1) {
+    for (let index = 1; index < text.length - 1; index += 1) {
+      const plan = chooseMistake(text, index, 0.8, mulberry32(seed * 53 + index))
+      if (!plan) continue
+      if (/^[0-9]$/.test(plan.original)) assert.notEqual(plan.type, 'capitalization')
+      if (plan.type === 'adjacent_key' && /^[0-9]$/.test(plan.original)) {
+        adjacentDigitMistakes += 1
+        const position = topRow.indexOf(plan.original)
+        const allowed = [topRow[position - 1], topRow[position + 1]].filter(Boolean)
+        assert.ok(allowed.includes(plan.wrong), `${plan.original} -> ${plan.wrong}`)
+      }
+      if (plan.type === 'extra_letter' && /^[0-9]$/.test(plan.original)) {
+        assert.equal(plan.wrong, plan.original + plan.original)
+      }
+      if (plan.type === 'transposed' && /^[0-9]/.test(plan.original)) {
+        assert.equal(plan.wrong, plan.original[1] + plan.original[0])
+      }
+      assert.equal(plan.original, text.slice(index, index + plan.consumed))
+    }
+  }
+  assert.ok(adjacentDigitMistakes > 0)
 })
 
 test('chooseMistake produces valid plans for every v1 mistake type', () => {

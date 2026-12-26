@@ -1,6 +1,10 @@
 declare module '*.css';
 declare module '*.svg';
 declare module '*.png';
+declare module '*.md?raw' {
+  const content: string;
+  export default content;
+}
 
 interface ChromeMessageListener {
   (message: unknown, sender: unknown, sendResponse: (response?: unknown) => void): void | boolean;
@@ -26,6 +30,11 @@ interface ChromeApi {
       removeListener(listener: ChromeMessageListener): void;
     };
     sendMessage(message: unknown): Promise<unknown>;
+  };
+  commands: {
+    onCommand: {
+      addListener(listener: (command: string, tab?: ChromeTab) => void): void;
+    };
   };
   tabs: {
     query(query: { active: boolean; currentWindow: boolean }): Promise<ChromeTab[]>;

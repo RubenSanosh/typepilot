@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import eulaText from '../../legal/EULA.md?raw'
+import privacyPolicyText from '../../legal/Privacy-Policy.md?raw'
+import websiteDisclaimerText from '../../legal/Website-Disclaimer.md?raw'
 import type {
   DeliveryMode,
   ExtensionMessage,
@@ -14,12 +17,11 @@ import {
   DEFAULT_SETTINGS,
   MAX_WPM,
   MIN_WPM,
-  TYPO_LEVELS,
   normalizeSettings,
   settingsFromProfile,
-  typoLevelFor,
 } from '../profiles/index.ts'
 import { loadCalibration, loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
+import { isKillSwitchEvent } from '../content/killSwitch.ts'
 import {
   applyCalibration,
   resolveCalibrationSettings,
@@ -42,6 +44,121 @@ function formatSeconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`
 }
 
+function formatPercent(value: number): string {
+  return `${Math.round(value * 1000) / 10}%`
+}
+
+const TYPO_MAX_PERCENT = 25
+
+function displayLegalText(markdown: string): string {
+  return markdown.replace(/ ?\[REVIEW\][^\n]*/g, '')
+}
+
+const LEGAL_DOCUMENTS = [
+  { label: 'End User License Agreement (EULA)', text: displayLegalText(eulaText) },
+  { label: 'Privacy Policy', text: displayLegalText(privacyPolicyText) },
+  { label: 'Website Disclaimer', text: displayLegalText(websiteDisclaimerText) },
+]
+
+function TermsNotice({ onAgree }: { onAgree: () => void }) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="terms-notice-title"
+      aria-describedby="terms-notice-body"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 50,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+        boxSizing: 'border-box',
+        background: 'rgba(0, 0, 0, 0.72)',
+      }}
+    >
+      <div
+        style={{
+          width: '100%',
+          maxHeight: 'calc(100vh - 32px)',
+          overflowY: 'auto',
+          boxSizing: 'border-box',
+          padding: 16,
+          background: '#18181b',
+          border: '1px solid #3f3f46',
+          borderRadius: 10,
+          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55)',
+        }}
+      >
+        <h2 id="terms-notice-title" style={{ fontSize: 14, margin: '0 0 8px' }}>
+          Terms, Disclaimer &amp; Licensing
+        </h2>
+        <p id="terms-notice-body" style={{ fontSize: 12, lineHeight: 1.5, color: '#d4d4d8', margin: '0 0 8px' }}>
+          By clicking &apos;I Agree&apos; below the user accepts these terms. Using TypePilot means you
+          agree to the End User License Agreement (EULA), Privacy Policy, Website Disclaimer, and
+          licensing terms.
+        </p>
+        <p style={{ fontSize: 11, lineHeight: 1.5, color: '#9ca3af', margin: '0 0 12px' }}>
+          Do not use TypePilot for academic dishonesty or to violate any institution, employer, or platform
+          policy. If you do not agree, close this popup and uninstall TypePilot.
+        </p>
+        <div style={{ display: 'grid', gap: 6, marginBottom: 14 }}>
+          {LEGAL_DOCUMENTS.map((document) => (
+            <details
+              key={document.label}
+              style={{
+                background: '#111113',
+                border: '1px solid #2f2f36',
+                borderRadius: 6,
+                padding: '6px 8px',
+              }}
+            >
+              <summary style={{ fontSize: 11, fontWeight: 600, color: '#d4d4d8', cursor: 'pointer' }}>
+                {document.label}
+              </summary>
+              <pre
+                style={{
+                  margin: '8px 0 0',
+                  maxHeight: 150,
+                  overflowY: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  fontSize: 10,
+                  lineHeight: 1.5,
+                  color: '#a1a1aa',
+                  fontFamily: 'inherit',
+                }}
+              >
+                {document.text}
+              </pre>
+            </details>
+          ))}
+        </div>
+        <button
+          type="button"
+          autoFocus
+          onClick={onAgree}
+          style={{
+            width: '100%',
+            padding: '8px 12px',
+            border: 0,
+            borderRadius: 6,
+            background: '#34d399',
+            color: '#0f0f0f',
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          I Agree
+        </button>
+      </div>
+    </div>
+  )
+}
+
 const labelStyle = { fontSize: 11, color: '#9ca3af', display: 'block', marginBottom: 2 } as const
 const inputStyle = {
   width: '100%',
@@ -55,6 +172,7 @@ const inputStyle = {
 } as const
 
 export default function App() {
+  const [showTermsNotice, setShowTermsNotice] = useState(true)
   const [text, setText] = useState('')
   const [settings, setSettings] = useState<TypingSettings>(DEFAULT_SETTINGS)
   const [loaded, setLoaded] = useState(false)
@@ -130,6 +248,16 @@ export default function App() {
     return () => chrome.runtime.onMessage.removeListener(listener)
   }, [])
 
+  useEffect(() => {
+    const killSwitch = (event: KeyboardEvent) => {
+      if (!isKillSwitchEvent(event)) return
+      event.preventDefault()
+      void chrome.runtime.sendMessage({ type: 'STOP_TYPING' }).catch(() => {})
+    }
+    window.addEventListener('keydown', killSwitch, true)
+    return () => window.removeEventListener('keydown', killSwitch, true)
+  }, [])
+
   function updateSettings(patch: Partial<TypingSettings>): void {
     setSettings((previous) => {
       const next = { ...previous, ...patch }
@@ -155,12 +283,6 @@ export default function App() {
     const value = Number(raw)
     if (!Number.isFinite(value)) return
     updateSettings({ [field]: value, profileId: 'custom' } as Partial<TypingSettings>)
-  }
-
-  function chooseTypoLevel(levelId: string): void {
-    const level = TYPO_LEVELS.find((candidate) => candidate.id === levelId)
-    if (!level) return
-    updateSettings({ errorRate: level.errorRate, profileId: 'custom' })
   }
 
   function clampWpm(): void {
@@ -330,35 +452,36 @@ export default function App() {
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-        <div>
-          <label style={labelStyle} htmlFor="typos">Typos</label>
-          <select
-            id="typos"
-            value={typoLevelFor(settings.errorRate)}
-            onChange={(event) => chooseTypoLevel(event.target.value)}
-            style={inputStyle}
-          >
-            {TYPO_LEVELS.map((level) => (
-              <option key={level.id} value={level.id}>{level.label}</option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label style={labelStyle} htmlFor="correction">
-            Correction speed: {Math.round(settings.correctionRate * 100)}%
-          </label>
-          <input
-            id="correction"
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.correctionRate}
-            onChange={(event) => updateSettings({ correctionRate: Number(event.target.value), profileId: 'custom' })}
-            style={{ width: '100%' }}
-          />
-        </div>
+      <div style={{ marginBottom: 10 }}>
+        <label style={labelStyle} htmlFor="typos">Typo rate: {formatPercent(settings.errorRate)}</label>
+        <input
+          id="typos"
+          type="range"
+          min={0}
+          max={TYPO_MAX_PERCENT}
+          step={0.5}
+          value={Math.min(TYPO_MAX_PERCENT, settings.errorRate * 100)}
+          onChange={(event) =>
+            updateSettings({ errorRate: Number(event.target.value) / 100, profileId: 'custom' })
+          }
+          style={{ width: '100%' }}
+        />
+      </div>
+
+      <div style={{ marginBottom: 10 }}>
+        <label style={labelStyle} htmlFor="correction">
+          Correction speed: {Math.round(settings.correctionRate * 100)}%
+        </label>
+        <input
+          id="correction"
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={settings.correctionRate}
+          onChange={(event) => updateSettings({ correctionRate: Number(event.target.value), profileId: 'custom' })}
+          style={{ width: '100%' }}
+        />
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
@@ -366,7 +489,17 @@ export default function App() {
           type="button"
           onClick={() => void start()}
           disabled={running || !text}
-          style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, opacity: running || !text ? 0.5 : 1 }}
+          style={{
+            fontSize: 12,
+            padding: '8px 12px',
+            borderRadius: 6,
+            border: 0,
+            fontWeight: 600,
+            background: '#34d399',
+            color: '#0f0f0f',
+            cursor: running || !text ? 'default' : 'pointer',
+            opacity: running || !text ? 0.5 : 1,
+          }}
         >
           Start typing
         </button>
@@ -374,7 +507,17 @@ export default function App() {
           type="button"
           onClick={() => void stop()}
           disabled={!running}
-          style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, opacity: running ? 1 : 0.5 }}
+          style={{
+            fontSize: 12,
+            padding: '8px 12px',
+            borderRadius: 6,
+            border: 0,
+            fontWeight: 600,
+            background: '#dc2626',
+            color: '#ffffff',
+            cursor: running ? 'pointer' : 'default',
+            opacity: running ? 1 : 0.5,
+          }}
         >
           Stop
         </button>
@@ -407,7 +550,11 @@ export default function App() {
 
       <p style={{ fontSize: 10, color: '#6b7280', marginBottom: 0, marginTop: 10 }}>
         Click inside the document before starting. Chrome shows a debugging notice while typing.
+        <br />
+        Kill switch: Alt+Shift+X (works while typing, popup closed)
       </p>
+
+      {showTermsNotice && <TermsNotice onAgree={() => setShowTermsNotice(false)} />}
     </div>
   )
 }

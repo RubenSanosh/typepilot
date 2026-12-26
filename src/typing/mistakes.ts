@@ -28,6 +28,16 @@ const ADJACENT: Record<string, string[]> = {
   x: ['z', 's', 'd', 'c'],
   y: ['t', 'u', 'g', 'h'],
   z: ['a', 's', 'x'],
+  1: ['2'],
+  2: ['1', '3'],
+  3: ['2', '4'],
+  4: ['3', '5'],
+  5: ['4', '6'],
+  6: ['5', '7'],
+  7: ['6', '8'],
+  8: ['7', '9'],
+  9: ['8', '0'],
+  0: ['9'],
 }
 
 export type MistakeNotice = 'immediate' | 'delayed'
@@ -41,14 +51,15 @@ export interface MistakePlan {
   notice: MistakeNotice
 }
 
-const LETTER = /^[A-Za-z]$/
+const MISTAKE_TARGET = /^[A-Za-z0-9]$/
+const UPPER = /^[A-Z]$/
 
 export function adjacentKey(char: string, random: Rng = Math.random): string {
   const lower = char.toLowerCase()
   const neighbors = ADJACENT[lower]
   if (!neighbors) return char
   const neighbor = neighbors[Math.min(neighbors.length - 1, Math.floor(random() * neighbors.length))]
-  return char === char.toUpperCase() ? neighbor.toUpperCase() : neighbor
+  return /^[A-Z]$/.test(char) ? neighbor.toUpperCase() : neighbor
 }
 
 // index is a UTF-16 code-unit offset, so callers can stream long text without
@@ -64,14 +75,14 @@ export function chooseMistake(
   if (random() >= errorRate) return null
 
   const current = text[index]
-  if (!LETTER.test(current)) return null
+  if (!MISTAKE_TARGET.test(current)) return null
 
   const next = index + 1 < text.length ? text[index + 1] : ''
   const canTranspose =
     next !== '' &&
-    LETTER.test(next) &&
+    MISTAKE_TARGET.test(next) &&
     next.toLowerCase() !== current.toLowerCase()
-  const isUpper = current === current.toUpperCase()
+  const isUpper = UPPER.test(current)
 
   const candidates: Array<{ type: MistakeType; weight: number }> = [
     { type: 'adjacent_key', weight: 45 },

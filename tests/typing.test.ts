@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { keystrokes, planTyping, toKeystroke, type Keystroke } from '../src/typing/engine.ts'
 import { intervalForWpm, keystrokeDelay, pauseBefore, thinkingPause } from '../src/typing/delays.ts'
+import { settingsFromProfile } from '../src/profiles/index.ts'
 import type { TypingSettings } from '../src/types/index.ts'
 
 function mulberry32(seed: number): () => number {
@@ -125,6 +126,51 @@ test('thinking pauses stay in a plausible range', () => {
   for (let i = 0; i < 200; i += 1) {
     const pause = thinkingPause(random)
     assert.ok(pause >= 350 && pause <= 5000, `pause ${pause}`)
+  }
+})
+
+test('new lines pause for a think before the next line starts', () => {
+  const shortest = pauseBefore('\n', 0, () => 0)
+  const longest = pauseBefore('\n', 0, () => 0.999)
+  assert.ok(shortest >= 900, `newline pause ${shortest}`)
+  assert.ok(longest > 2500, `newline pause ${longest}`)
+  assert.ok(pauseBefore('\n', 0, () => 0.5) > pauseBefore(' ', 1, () => 0.5))
+})
+
+test('effective WPM lands inside the requested range despite pauses and typos', () => {
+  const text =
+    'The quick brown fox jumps over the lazy dog. This is a second sentence with more words.\n' +
+    'A new line begins here and keeps going for a while to see the speed.\n' +
+    'Another line with numbers 12345 and symbols!'
+  const chars = [...text.replace(/\r/g, '')].length
+  const cases: Array<Pick<TypingSettings, 'wpmMin' | 'wpmMax' | 'errorRate' | 'pauseFrequency'>> = [
+    settingsFromProfile('natural'),
+    { wpmMin: 60, wpmMax: 60, errorRate: 0, pauseFrequency: 0 },
+    { wpmMin: 60, wpmMax: 60, errorRate: 0.015, pauseFrequency: 0.3 },
+    { wpmMin: 60, wpmMax: 80, errorRate: 0.015, pauseFrequency: 0.3 },
+    settingsFromProfile('careless'),
+  ]
+  for (const config of cases) {
+    let total = 0
+    const runs = 40
+    for (let seed = 1; seed <= runs; seed += 1) {
+      const plan = planTyping(
+        text,
+        settings({ ...config, correctionRate: 1 }),
+        { random: mulberry32(seed * 97) },
+      )
+      const duration = plan.reduce((sum, stroke) => sum + stroke.delayMs, 0)
+      total += chars / 5 / (duration / 60_000)
+    }
+    const average = total / runs
+    assert.ok(
+      average >= config.wpmMin,
+      `${JSON.stringify(config)} average ${average.toFixed(1)} below min ${config.wpmMin}`,
+    )
+    assert.ok(
+      average <= config.wpmMax + 4,
+      `${JSON.stringify(config)} average ${average.toFixed(1)} above max ${config.wpmMax}`,
+    )
   }
 })
 

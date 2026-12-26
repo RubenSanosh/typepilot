@@ -121,13 +121,16 @@ async function dispatchInput(tabId: number, action: CdpInputAction): Promise<voi
   await chrome.debugger.sendCommand({ tabId }, action.method, action.params)
 }
 
-async function waitUnlessStopped(run: RunState, durationMs: number): Promise<void> {
-  let remaining = durationMs
-  while (remaining > 0 && !run.stopRequested) {
-    const step = Math.min(remaining, 50)
-    await sleep(step)
-    remaining -= step
+async function waitUntil(run: RunState, deadline: number): Promise<void> {
+  while (!run.stopRequested) {
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) break
+    await sleep(Math.min(remaining, 50))
   }
+}
+
+async function waitUnlessStopped(run: RunState, durationMs: number): Promise<void> {
+  await waitUntil(run, performance.now() + durationMs)
 }
 
 async function runCdp(
@@ -135,9 +138,10 @@ async function runCdp(
   text: string,
   settings: TypingSettings,
 ): Promise<void> {
-  const startedAt = performance.now()
+  let startedAt = performance.now()
   const counter = createStrokeCounter()
   let broadcastAt = 0
+  let plannedAt: number | null = null
 
   try {
     await activateTab(run.tabId)
@@ -150,8 +154,13 @@ async function runCdp(
     await waitUnlessStopped(run, 150)
 
     for (const stroke of keystrokes(text, settings)) {
+      if (plannedAt === null) {
+        startedAt = performance.now()
+        plannedAt = startedAt
+      }
+      plannedAt += stroke.delayMs
       if (run.stopRequested) break
-      await waitUnlessStopped(run, stroke.delayMs)
+      await waitUntil(run, plannedAt)
       if (run.stopRequested) break
 
       for (const action of actionsForStroke(stroke)) {
@@ -292,6 +301,27 @@ function stopTyping(): void {
   }
 }
 
+function forwardStopToActiveTab(): void {
+  chrome.tabs
+    .query({ active: true, currentWindow: true })
+    .then(([tab]) => {
+      if (typeof tab?.id === 'number') {
+        return chrome.tabs.sendMessage(tab.id, { type: 'STOP_TYPING' }).catch(() => {})
+      }
+    })
+    .catch(() => {})
+}
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== 'stop-typing') return
+  stopTyping()
+  if (typeof tab?.id === 'number') {
+    chrome.tabs.sendMessage(tab.id, { type: 'STOP_TYPING' }).catch(() => {})
+  } else {
+    forwardStopToActiveTab()
+  }
+})
+
 chrome.debugger.onDetach.addListener((source, reason) => {
   const run = activeRun
   if (!run || run.mode !== 'cdp' || source.tabId !== run.tabId) return
@@ -335,6 +365,7 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
 
   if (message.type === 'STOP_TYPING') {
     stopTyping()
+    forwardStopToActiveTab()
     sendResponse({ ok: true })
     return
   }
