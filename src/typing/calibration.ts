@@ -1,5 +1,5 @@
 import type { TypingSettings } from '../types/index.ts'
-import { MAX_WPM, MIN_WPM } from '../profiles/index.ts'
+import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM } from '../profiles/index.ts'
 
 export const CALIBRATION_VERSION = 1 as const
 export const MIN_CALIBRATION_SAMPLES = 10
@@ -108,6 +108,17 @@ export function calibrationTiming(profile: CalibrationProfile): CalibrationTimin
     wpmMax: profile.wpmMax,
     errorRate: profile.errorRate,
     pauseFrequency: profile.pauseFrequency,
+  }
+}
+
+export function applyCalibration(
+  settings: TypingSettings,
+  profile: CalibrationProfile,
+): TypingSettings {
+  return {
+    ...settings,
+    ...calibrationTiming(profile),
+    profileId: CALIBRATED_PROFILE_ID,
   }
 }
 
