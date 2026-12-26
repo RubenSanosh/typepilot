@@ -1,5 +1,5 @@
 import type { TypingSettings } from '../types/index.ts'
-import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM } from '../profiles/index.ts'
+import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM, settingsFromProfile } from '../profiles/index.ts'
 
 export const CALIBRATION_VERSION = 1 as const
 export const MIN_CALIBRATION_SAMPLES = 10
@@ -120,6 +120,15 @@ export function applyCalibration(
     ...calibrationTiming(profile),
     profileId: CALIBRATED_PROFILE_ID,
   }
+}
+
+export function resolveCalibrationSettings(
+  settings: TypingSettings,
+  profile: CalibrationProfile | null,
+): TypingSettings {
+  if (settings.profileId !== CALIBRATED_PROFILE_ID) return settings
+  if (profile) return applyCalibration(settings, profile)
+  return { ...settingsFromProfile('natural'), deliveryMode: settings.deliveryMode }
 }
 
 function finiteNumber(value: unknown): number | null {

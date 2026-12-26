@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM, normalizeSettings } from '../src/profiles/index.ts'
+import {
+  CALIBRATED_PROFILE_ID,
+  MAX_WPM,
+  MIN_WPM,
+  normalizeSettings,
+  settingsFromProfile,
+} from '../src/profiles/index.ts'
 import { loadCalibration, saveCalibration } from '../src/storage/api.ts'
 import {
   CALIBRATION_VERSION,
@@ -10,6 +16,7 @@ import {
   buildCalibrationProfile,
   calibrationTiming,
   normalizeCalibration,
+  resolveCalibrationSettings,
   wpmForIntervalMs,
   type CalibrationEvent,
 } from '../src/typing/calibration.ts'
@@ -162,6 +169,39 @@ test('applyCalibration swaps in calibrated timing and keeps the other settings',
 
   const stored = normalizeSettings(applied)
   assert.deepEqual(stored, applied)
+})
+
+test('resolveCalibrationSettings applies the stored profile or falls back to Natural', () => {
+  const profile = buildCalibrationProfile(
+    eventsFromIntervals(Array.from({ length: 20 }, () => 120), 'abcdef'),
+    55,
+  )
+  assert.ok(profile)
+
+  const calibrated = resolveCalibrationSettings(
+    normalizeSettings({ profileId: CALIBRATED_PROFILE_ID, deliveryMode: 'iframe' }),
+    profile,
+  )
+  assert.equal(calibrated.profileId, CALIBRATED_PROFILE_ID)
+  assert.equal(calibrated.wpmMin, profile.wpmMin)
+  assert.equal(calibrated.wpmMax, profile.wpmMax)
+  assert.equal(calibrated.errorRate, profile.errorRate)
+  assert.equal(calibrated.deliveryMode, 'iframe')
+
+  const missing = resolveCalibrationSettings(
+    normalizeSettings({ profileId: CALIBRATED_PROFILE_ID, deliveryMode: 'cdp', wpmMin: 12, wpmMax: 13 }),
+    null,
+  )
+  const natural = settingsFromProfile('natural')
+  assert.equal(missing.profileId, 'natural')
+  assert.equal(missing.wpmMin, natural.wpmMin)
+  assert.equal(missing.wpmMax, natural.wpmMax)
+  assert.equal(missing.errorRate, natural.errorRate)
+  assert.equal(missing.correctionRate, natural.correctionRate)
+  assert.equal(missing.deliveryMode, 'cdp')
+
+  const untouched = normalizeSettings({ profileId: 'careful' })
+  assert.equal(resolveCalibrationSettings(untouched, null), untouched)
 })
 
 test('calibration storage round-trips profiles and ignores corrupt values', async () => {
