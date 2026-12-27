@@ -421,6 +421,47 @@ async function checkPopupControls(connection: CdpConnection): Promise<boolean> {
   return ok
 }
 
+async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
+  const opened = await evaluate(connection, `(async () => {
+    const button = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Practice typing');
+    if (!button) return false;
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const input = document.querySelector('input[aria-label="Practice typing input"]');
+    if (!input) return false;
+    input.focus();
+    return input.previousElementSibling?.textContent ?? '';
+  })()`)
+  const passage = String(opened ?? '')
+  if (!passage) return false
+  for (const char of passage) {
+    await connection.send('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char })
+    await connection.send('Input.dispatchKeyEvent', { type: 'keyUp', key: char })
+    await sleep(15)
+  }
+  await sleep(100)
+  const raw = String(
+    (await evaluate(connection, `(async () => {
+      const text = document.body.innerText;
+      const stored = await chrome.storage.local.get(['typepilot.calibration']);
+      const back = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Back to typing');
+      back?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const profile = document.querySelector('select#profile');
+      const hasMyTyping = Array.from(profile?.options ?? []).some((option) => option.textContent === 'My typing');
+      return JSON.stringify({
+        saved: text.includes('Saved. Pick My typing in Profile.'),
+        stored: Boolean(stored['typepilot.calibration']),
+        hasMyTyping,
+      });
+    })()`)) ?? '',
+  )
+  const result = JSON.parse(raw || '{}') as { saved?: boolean; stored?: boolean; hasMyTyping?: boolean }
+  const ok = result.saved === true && result.stored === true && result.hasMyTyping === true
+  console.log('[practice view]', raw, ok ? 'PASS' : 'FAIL')
+  return ok
+}
+
 async function runKillSwitchScenario(
   connection: CdpConnection,
   pageConnection: CdpConnection,
@@ -522,6 +563,9 @@ try {
   }
   if (!(await checkPopupControls(popup))) {
     throw new Error('Popup controls did not match expected typo slider, button colors, and kill switch text')
+  }
+  if (!(await smokePracticeView(popup))) {
+    throw new Error('Practice typing view did not record and save calibration')
   }
   await popup.send('Page.reload')
   if (!(await waitForTermsNotice(popup)) || !(await dismissTermsNotice(popup))) {

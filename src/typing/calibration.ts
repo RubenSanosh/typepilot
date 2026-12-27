@@ -135,6 +135,49 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+export const PRACTICE_PASSAGE =
+  'The quiet river runs past the old mill while morning light settles over the empty road, and somewhere beyond the bridge a train carries its slow freight toward the coast.'
+
+export interface PracticeState {
+  typed: string
+  events: CalibrationEvent[]
+  startedAt: number | null
+  completed: boolean
+}
+
+export const EMPTY_PRACTICE_STATE: PracticeState = {
+  typed: '',
+  events: [],
+  startedAt: null,
+  completed: false,
+}
+
+export function applyPracticeKey(
+  state: PracticeState,
+  key: string,
+  at: number,
+  passage: string = PRACTICE_PASSAGE,
+): PracticeState {
+  if (state.completed) return state
+  if (key === 'Backspace') {
+    if (state.typed.length === 0) return state
+    return {
+      ...state,
+      typed: state.typed.slice(0, -1),
+      events: [...state.events, { char: '\b', at }],
+    }
+  }
+  if (key.length !== 1 || key === '\n' || key === '\r') return state
+  if (state.typed.length >= passage.length) return state
+  const typed = state.typed + key
+  return {
+    typed,
+    events: [...state.events, { char: key, at }],
+    startedAt: state.startedAt ?? at,
+    completed: typed === passage,
+  }
+}
+
 export function normalizeCalibration(input: unknown): CalibrationProfile | null {
   if (typeof input !== 'object' || input === null) return null
   const source = input as Record<string, unknown>

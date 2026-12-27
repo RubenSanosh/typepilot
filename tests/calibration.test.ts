@@ -10,9 +10,12 @@ import {
 import { loadCalibration, saveCalibration } from '../src/storage/api.ts'
 import {
   CALIBRATION_VERSION,
+  EMPTY_PRACTICE_STATE,
   MIN_CALIBRATION_SAMPLES,
   PAUSE_THRESHOLD_MS,
+  PRACTICE_PASSAGE,
   applyCalibration,
+  applyPracticeKey,
   buildCalibrationProfile,
   calibrationTiming,
   normalizeCalibration,
@@ -202,6 +205,57 @@ test('resolveCalibrationSettings applies the stored profile or falls back to Nat
 
   const untouched = normalizeSettings({ profileId: 'careful' })
   assert.equal(resolveCalibrationSettings(untouched, null), untouched)
+})
+
+test('applyPracticeKey records keystrokes, backspaces and completes the passage', () => {
+  const passage = 'ab cd'
+  let state = EMPTY_PRACTICE_STATE
+  assert.equal(applyPracticeKey(state, 'Shift', 10, passage), state)
+  assert.equal(applyPracticeKey(state, 'Backspace', 20, passage), state)
+
+  state = applyPracticeKey(state, 'a', 100, passage)
+  state = applyPracticeKey(state, 'b', 200, passage)
+  state = applyPracticeKey(state, 'Backspace', 260, passage)
+  state = applyPracticeKey(state, 'Enter', 300, passage)
+  assert.equal(state.startedAt, 100)
+  assert.equal(state.typed, 'a')
+  assert.deepEqual(state.events, [
+    { char: 'a', at: 100 },
+    { char: 'b', at: 200 },
+    { char: '\b', at: 260 },
+  ])
+
+  for (const [index, char] of ['b', ' ', 'c', 'd'].entries()) {
+    state = applyPracticeKey(state, char, 400 + index * 100, passage)
+  }
+  assert.equal(state.completed, true)
+  assert.equal(state.typed, 'ab cd')
+  assert.equal(applyPracticeKey(state, 'x', 900, passage), state)
+})
+
+test('applyPracticeKey ignores extra characters past the passage length', () => {
+  let state = applyPracticeKey(EMPTY_PRACTICE_STATE, 'a', 1, 'ab')
+  state = applyPracticeKey(state, 'x', 2, 'ab')
+  state = applyPracticeKey(state, 'y', 3, 'ab')
+  assert.equal(state.typed, 'ax')
+  assert.equal(state.completed, false)
+  state = applyPracticeKey(state, 'Backspace', 4, 'ab')
+  assert.equal(state.typed, 'a')
+})
+
+test('the practice passage produces a calibration profile', () => {
+  let state = EMPTY_PRACTICE_STATE
+  let at = 0
+  for (const char of PRACTICE_PASSAGE) {
+    state = applyPracticeKey(state, char, at)
+    at += 150
+  }
+  assert.equal(state.completed, true)
+  const profile = buildCalibrationProfile(state.events, 99)
+  assert.ok(profile)
+  assert.equal(profile.wpmMin, 80)
+  assert.equal(profile.wpmMax, 80)
+  assert.equal(profile.samples, PRACTICE_PASSAGE.length - 1)
 })
 
 test('calibration storage round-trips profiles and ignores corrupt values', async () => {
