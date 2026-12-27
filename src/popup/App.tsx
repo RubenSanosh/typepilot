@@ -22,6 +22,7 @@ import {
 } from '../profiles/index.ts'
 import { loadCalibration, loadDraft, loadSettings, saveDraft, saveSettings } from '../storage/api.ts'
 import { isKillSwitchEvent } from '../content/killSwitch.ts'
+import PracticeTest from './PracticeTest.tsx'
 import {
   applyCalibration,
   resolveCalibrationSettings,
@@ -182,6 +183,7 @@ export default function App() {
   const [totalChars, setTotalChars] = useState(0)
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | undefined>()
   const [calibration, setCalibration] = useState<CalibrationProfile | null>(null)
+  const [view, setView] = useState<'typing' | 'practice'>('typing')
 
   useEffect(() => {
     let cancelled = false
@@ -361,11 +363,33 @@ export default function App() {
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <h1 style={{ fontSize: 14, margin: 0 }}>TypePilot</h1>
-        <span style={{ fontSize: 11, color: state === 'error' ? '#f87171' : '#9ca3af' }}>
-          {deliveryMode === 'cdp' ? 'CDP' : deliveryMode === 'iframe' ? 'iframe' : ''}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            aria-pressed={view === 'practice'}
+            onClick={() => setView(view === 'practice' ? 'typing' : 'practice')}
+            style={{
+              fontSize: 11,
+              padding: '4px 8px',
+              borderRadius: 6,
+              border: '1px solid #333',
+              background: view === 'practice' ? '#232325' : '#1a1a1a',
+              color: '#d4d4d8',
+              cursor: 'pointer',
+            }}
+          >
+            {view === 'practice' ? 'Back to typing' : 'Practice typing'}
+          </button>
+          <span style={{ fontSize: 11, color: state === 'error' ? '#f87171' : '#9ca3af' }}>
+            {deliveryMode === 'cdp' ? 'CDP' : deliveryMode === 'iframe' ? 'iframe' : ''}
+          </span>
+        </div>
       </div>
 
+      {view === 'practice' ? (
+        <PracticeTest onSaved={setCalibration} />
+      ) : (
+        <>
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -553,6 +577,8 @@ export default function App() {
         <br />
         Kill switch: Alt+Shift+X (works while typing, popup closed)
       </p>
+        </>
+      )}
 
       {showTermsNotice && <TermsNotice onAgree={() => setShowTermsNotice(false)} />}
     </div>
