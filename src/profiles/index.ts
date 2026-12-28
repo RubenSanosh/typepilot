@@ -61,13 +61,14 @@ export function typoLevelFor(errorRate: number): TypoLevelId {
 export const DEFAULT_SETTINGS: TypingSettings = {
   ...settingsFromProfile('natural'),
   deliveryMode: 'auto',
+  fastMode: false,
 }
 
 export const CALIBRATED_PROFILE_ID = 'calibrated'
 export const MIN_WPM = 5
 export const MAX_WPM = 200
 
-export function settingsFromProfile(profileId: string): Omit<TypingSettings, 'deliveryMode'> {
+export function settingsFromProfile(profileId: string): Omit<TypingSettings, 'deliveryMode' | 'fastMode'> {
   const profile =
     BUILT_IN_PROFILES.find((candidate) => candidate.id === profileId) ?? BUILT_IN_PROFILES[0]
   return {
@@ -116,5 +117,6 @@ export function normalizeSettings(input: Partial<TypingSettings> | undefined | n
     pauseFrequency: clampNumber(source.pauseFrequency, 0, 1, base.pauseFrequency),
     correctionRate: clampNumber(source.correctionRate, 0, 1, base.correctionRate),
     deliveryMode,
+    fastMode: source.fastMode === true,
   }
 }

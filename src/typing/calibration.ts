@@ -128,7 +128,11 @@ export function resolveCalibrationSettings(
 ): TypingSettings {
   if (settings.profileId !== CALIBRATED_PROFILE_ID) return settings
   if (profile) return applyCalibration(settings, profile)
-  return { ...settingsFromProfile('natural'), deliveryMode: settings.deliveryMode }
+  return {
+    ...settingsFromProfile('natural'),
+    deliveryMode: settings.deliveryMode,
+    fastMode: settings.fastMode,
+  }
 }
 
 function finiteNumber(value: unknown): number | null {

@@ -24,6 +24,7 @@ function settings(overrides: Partial<TypingSettings> = {}): TypingSettings {
     pauseFrequency: 0,
     correctionRate: 1,
     deliveryMode: 'auto',
+    fastMode: false,
     ...overrides,
   }
 }

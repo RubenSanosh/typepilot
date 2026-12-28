@@ -25,6 +25,7 @@ function settings(overrides: Partial<TypingSettings> = {}): TypingSettings {
     pauseFrequency: 0,
     correctionRate: 1,
     deliveryMode: 'auto',
+    fastMode: false,
     ...overrides,
   }
 }
@@ -212,6 +213,39 @@ test('mistakes and corrections always restore the exact source text', () => {
       assert.equal(applyStrokes(plan), text, `seed ${seed} rate ${errorRate}`)
     }
   }
+})
+
+test('fastMode emits one zero-delay text keystroke per character and skips typos', () => {
+  const text = 'Fast mode: exact text!\r\nSecond line 🙂'
+  const plan = planTyping(
+    text,
+    settings({ fastMode: true, errorRate: 1, pauseFrequency: 1 }),
+    { random: mulberry32(11), wpm: 30 },
+  )
+  const expected = text.replace(/\r/g, '')
+  assert.equal(plan.length, [...expected].length)
+  assert.equal(applyStrokes(plan), expected)
+  assert.equal(plan.map((stroke) => stroke.char).join(''), expected)
+  for (const stroke of plan) {
+    assert.equal(stroke.delayMs, 0)
+    assert.equal(stroke.role, 'text')
+    assert.equal(stroke.mistakeType, undefined)
+  }
+  assert.ok(plan.every((stroke) => stroke.key !== 'Backspace'))
+})
+
+test('fastMode stays lazy and deterministic regardless of RNG', () => {
+  const stream = keystrokes('a'.repeat(1_000_000), settings({ fastMode: true }), {
+    random: () => 0.5,
+  })
+  const first = stream.next()
+  assert.equal(first.done, false)
+  assert.equal(first.value?.char, 'a')
+  assert.equal(first.value?.delayMs, 0)
+
+  const firstRun = planTyping('Hello', settings({ fastMode: true }), { random: mulberry32(1) })
+  const secondRun = planTyping('Hello', settings({ fastMode: true }), { random: mulberry32(2) })
+  assert.deepEqual(firstRun, secondRun)
 })
 
 test('errorRate 1 emits typo and Backspace strokes with bounded delays', () => {

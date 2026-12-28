@@ -22,6 +22,7 @@ export interface TypingSettings {
   pauseFrequency: number;
   correctionRate: number;
   deliveryMode: DeliveryMode;
+  fastMode: boolean;
 }
 
 export interface TypingStats {
