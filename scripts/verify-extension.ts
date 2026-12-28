@@ -61,12 +61,13 @@ const testText = 'Hello, World! 123\nSecond line: "quoted" & (parens) + café �
 const iframeText = 'Iframe fallback: "quoted" & café\nSecond line'
 const typoCdpText = 'A typo check!'
 const typoIframeText = 'Iframe typos!'
-type Fixture = 'plain' | 'docs' | 'typo-cdp' | 'typo-iframe'
-const reports: Record<Fixture, string[]> = { plain: [], docs: [], 'typo-cdp': [], 'typo-iframe': [] }
+const fastCdpText = 'Fast mode: Dispatch every character as a real key with zero delay and no mistakes, end!'
+type Fixture = 'plain' | 'docs' | 'typo-cdp' | 'typo-iframe' | 'fast-cdp'
+const reports: Record<Fixture, string[]> = { plain: [], docs: [], 'typo-cdp': [], 'typo-iframe': [], 'fast-cdp': [] }
 
 function recordReport(fixture: string, text: string): void {
-  if (fixture !== 'plain' && fixture !== 'docs' && fixture !== 'typo-cdp' && fixture !== 'typo-iframe') return
-  const list = reports[fixture]
+  if (!Object.prototype.hasOwnProperty.call(reports, fixture)) return
+  const list = reports[fixture as Fixture]
   if (list[list.length - 1] !== text) list.push(text)
 }
 
@@ -95,7 +96,7 @@ const frameHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body
 <script>
 const target = document.getElementById('target');
 const search = window.top.location.search;
-const fixture = search.includes('typo-cdp') ? 'typo-cdp' : search.includes('typo-iframe') ? 'typo-iframe' : 'docs';
+const fixture = search.includes('typo-cdp') ? 'typo-cdp' : search.includes('typo-iframe') ? 'typo-iframe' : search.includes('fast-cdp') ? 'fast-cdp' : 'docs';
 let synthetic = '';
 let syntheticReported = false;
 function report() {
@@ -259,6 +260,7 @@ async function sendStart(
   text: string,
   deliveryMode: 'cdp' | 'iframe',
   errorRate = 0,
+  fastMode = false,
 ): Promise<string> {
   const settings = {
     profileId: 'verify',
@@ -268,6 +270,7 @@ async function sendStart(
     pauseFrequency: 0,
     correctionRate: 1,
     deliveryMode,
+    fastMode,
   }
   return String(
     (await evaluate(connection, `(async () => JSON.stringify(await chrome.runtime.sendMessage({
@@ -313,33 +316,49 @@ async function runScenario(
   text: string,
   deliveryMode: 'cdp' | 'iframe',
   errorRate = 0,
+  fastMode = false,
 ): Promise<boolean> {
   await evaluate(
     connection,
     `(async () => { await chrome.tabs.update(${tabId}, { active: true }); })()`,
   )
   await sleep(100)
-  const startResponse = await sendStart(connection, tabId, text, deliveryMode, errorRate)
+  const startResponse = await sendStart(connection, tabId, text, deliveryMode, errorRate, fastMode)
   console.log(`[${label}] start:`, startResponse)
   const typed = await waitForReport(fixture, text)
   const statusRaw = await waitForStatus(connection)
   const status = JSON.parse(statusRaw || '{}') as {
     state?: string
-    stats?: { charsTyped?: number; mistakesGenerated?: number; correctionsPerformed?: number }
+    stats?: {
+      charsTyped?: number
+      mistakesGenerated?: number
+      correctionsPerformed?: number
+      sessionDuration?: number
+      effectiveWpm?: number
+    }
   }
   const state = status.state
   const stats = status.stats
   const expectedChars = [...text].length
+  const expectMistakes = errorRate > 0 && !fastMode
   const statsOk =
     stats?.charsTyped === expectedChars &&
-    (errorRate > 0
+    (expectMistakes
       ? (stats.mistakesGenerated ?? 0) > 0 && stats.correctionsPerformed === stats.mistakesGenerated
       : stats?.mistakesGenerated === 0 && stats?.correctionsPerformed === 0)
+  const fastSpeedOk = !fastMode || (stats?.effectiveWpm ?? 0) > 150
+  if (fastMode) {
+    const duration = stats?.sessionDuration ?? 0
+    console.log(
+      `[${label}] benchmark: ${duration.toFixed(0)} ms, ${(stats?.effectiveWpm ?? 0).toFixed(0)} wpm, ` +
+        `${(duration / expectedChars).toFixed(2)} ms/char`,
+    )
+  }
   const list = reports[fixture]
   console.log(`[${label}] expected:`, JSON.stringify(text))
   console.log(`[${label}] actual  :`, JSON.stringify(list[list.length - 1] ?? ''))
   console.log(`[${label}] status  :`, statusRaw)
-  const passed = typed && state === 'done' && statsOk
+  const passed = typed && state === 'done' && statsOk && fastSpeedOk
   console.log(`[${label}] ${passed ? 'PASS' : 'FAIL'}`)
   await sleep(150)
   return passed
@@ -396,6 +415,7 @@ async function checkPopupControls(connection: CdpConnection): Promise<boolean> {
         typosStep: typos?.step ?? '',
         startColor: start ? getComputedStyle(start).backgroundColor : '',
         stopColor: stop ? getComputedStyle(stop).backgroundColor : '',
+        fastModeToggle: Boolean(document.querySelector('input#fastMode[type="checkbox"]')),
         killSwitchText: document.body.innerText.includes('Alt+Shift+X'),
       });
     })()`)) ?? '',
@@ -407,6 +427,7 @@ async function checkPopupControls(connection: CdpConnection): Promise<boolean> {
     typosStep?: string
     startColor?: string
     stopColor?: string
+    fastModeToggle?: boolean
     killSwitchText?: boolean
   }
   const ok =
@@ -416,6 +437,7 @@ async function checkPopupControls(connection: CdpConnection): Promise<boolean> {
     controls.typosStep !== '' &&
     controls.startColor === 'rgb(52, 211, 153)' &&
     controls.stopColor === 'rgb(220, 38, 38)' &&
+    controls.fastModeToggle === true &&
     controls.killSwitchText === true
   console.log('[popup controls]', raw, ok ? 'PASS' : 'FAIL')
   return ok
@@ -544,11 +566,13 @@ try {
   const popupUrl = `chrome-extension://${extensionId}/src/popup/index.html`
   const typoCdpUrl = `${docsUrl}?case=typo-cdp`
   const typoIframeUrl = `${docsUrl}?case=typo-iframe`
+  const fastCdpUrl = `${docsUrl}?case=fast-cdp`
   const killUrl = `${docsUrl}?case=kill`
   await browser.send('Target.createTarget', { url: popupUrl })
   await browser.send('Target.createTarget', { url: docsUrl })
   await browser.send('Target.createTarget', { url: typoCdpUrl })
   await browser.send('Target.createTarget', { url: typoIframeUrl })
+  await browser.send('Target.createTarget', { url: fastCdpUrl })
   await browser.send('Target.createTarget', { url: killUrl })
   let popupTarget: TargetInfo | undefined
   for (let attempt = 0; attempt < 50 && !popupTarget; attempt += 1) {
@@ -585,11 +609,12 @@ try {
   let docsTab: { id: number; url?: string } | undefined
   let typoCdpTab: { id: number; url?: string } | undefined
   let typoIframeTab: { id: number; url?: string } | undefined
+  let fastCdpTab: { id: number; url?: string } | undefined
   let killTab: { id: number; url?: string } | undefined
   let seenTabs = ''
   for (
     let attempt = 0;
-    attempt < 100 && !(plainTab && docsTab && typoCdpTab && typoIframeTab && killTab);
+    attempt < 100 && !(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && killTab);
     attempt += 1
   ) {
     seenTabs = String(
@@ -604,10 +629,11 @@ try {
     docsTab = tabs.find((tab) => tab.url === docsUrl)
     typoCdpTab = tabs.find((tab) => tab.url === typoCdpUrl)
     typoIframeTab = tabs.find((tab) => tab.url === typoIframeUrl)
+    fastCdpTab = tabs.find((tab) => tab.url === fastCdpUrl)
     killTab = tabs.find((tab) => tab.url === killUrl)
-    if (!(plainTab && docsTab && typoCdpTab && typoIframeTab && killTab)) await sleep(100)
+    if (!(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && killTab)) await sleep(100)
   }
-  if (!plainTab || !docsTab || !typoCdpTab || !typoIframeTab || !killTab) {
+  if (!plainTab || !docsTab || !typoCdpTab || !typoIframeTab || !fastCdpTab || !killTab) {
     throw new Error(`Test tabs not found: ${seenTabs}`)
   }
 
@@ -618,6 +644,7 @@ try {
     await runScenario(popup, 'docs-like iframe fallback', 'docs', docsTab.id, iframeText, 'iframe'),
     await runScenario(popup, 'docs-like CDP forced typos', 'typo-cdp', typoCdpTab.id, typoCdpText, 'cdp', 1),
     await runScenario(popup, 'docs-like iframe forced typos', 'typo-iframe', typoIframeTab.id, typoIframeText, 'iframe', 1),
+    await runScenario(popup, 'docs-like CDP fast mode', 'fast-cdp', fastCdpTab.id, fastCdpText, 'cdp', 1, true),
     await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'cdp'),
     await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'iframe'),
   ]

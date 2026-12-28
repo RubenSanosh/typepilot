@@ -431,6 +431,20 @@ export default function App() {
         </div>
       </div>
 
+      <label
+        htmlFor="fastMode"
+        style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, fontSize: 11, color: '#9ca3af', cursor: 'pointer' }}
+      >
+        <input
+          id="fastMode"
+          type="checkbox"
+          checked={settings.fastMode}
+          onChange={(event) => updateSettings({ fastMode: event.target.checked })}
+          style={{ accentColor: '#34d399', margin: 0 }}
+        />
+        Fast mode (real keys, no pauses or typos)
+      </label>
+
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
         <div>
           <label style={labelStyle} htmlFor="wpmMin">Min WPM ({MIN_WPM}–{MAX_WPM})</label>

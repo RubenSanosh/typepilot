@@ -14,6 +14,7 @@ import {
 test('default settings come from the natural profile with auto delivery', () => {
   assert.equal(DEFAULT_SETTINGS.profileId, 'natural')
   assert.equal(DEFAULT_SETTINGS.deliveryMode, 'auto')
+  assert.equal(DEFAULT_SETTINGS.fastMode, false)
   assert.ok(DEFAULT_SETTINGS.wpmMin <= DEFAULT_SETTINGS.wpmMax)
 })
 
@@ -49,6 +50,13 @@ test('unknown profiles and delivery modes fall back safely', () => {
   assert.equal(normalized.profileId, BUILT_IN_PROFILES[0].id)
   assert.equal(normalized.wpmMin, BUILT_IN_PROFILES[0].wpmMin)
   assert.equal(normalized.deliveryMode, 'auto')
+})
+
+test('normalizeSettings preserves fastMode only when explicitly true', () => {
+  assert.equal(normalizeSettings({ fastMode: true }).fastMode, true)
+  assert.equal(normalizeSettings({ fastMode: false }).fastMode, false)
+  assert.equal(normalizeSettings({ fastMode: 'yes' as never }).fastMode, false)
+  assert.equal(normalizeSettings({ profileId: 'careful', fastMode: true }).fastMode, true)
 })
 
 test('typo levels map to error rates and profiles span clean to careless', () => {

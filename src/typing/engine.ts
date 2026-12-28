@@ -88,11 +88,35 @@ function compensatedWpm(text: string, settings: TypingSettings, targetWpm: numbe
   return Math.min(MAX_BASE_WPM, Math.max(1, slope / remaining))
 }
 
+function* fastKeystrokes(text: string): Generator<Keystroke> {
+  let index = 0
+  let offset = 0
+
+  while (offset < text.length) {
+    const codePoint = text.codePointAt(offset)
+    if (codePoint === undefined) break
+    const char = String.fromCodePoint(codePoint)
+    offset += char.length
+    if (char === '\r') continue
+
+    const stroke = toKeystroke(char, index)
+    stroke.role = 'text'
+    stroke.delayMs = 0
+    yield stroke
+    index += 1
+  }
+}
+
 export function* keystrokes(
   text: string,
   settings: TypingSettings,
   options: TypingPlanOptions = {},
 ): Generator<Keystroke> {
+  if (settings.fastMode) {
+    yield* fastKeystrokes(text)
+    return
+  }
+
   const random = options.random ?? Math.random
   const targetWpm = options.wpm ?? sampleWpm(settings, random)
   const wpm =
