@@ -62,8 +62,16 @@ const iframeText = 'Iframe fallback: "quoted" & café\nSecond line'
 const typoCdpText = 'A typo check!'
 const typoIframeText = 'Iframe typos!'
 const fastCdpText = 'Fast mode: Dispatch every character as a real key with zero delay and no mistakes, end!'
-type Fixture = 'plain' | 'docs' | 'typo-cdp' | 'typo-iframe' | 'fast-cdp'
-const reports: Record<Fixture, string[]> = { plain: [], docs: [], 'typo-cdp': [], 'typo-iframe': [], 'fast-cdp': [] }
+const fastIframeText = 'Iframe fast mode: every character lands in order with zero delay and no mistakes!'
+type Fixture = 'plain' | 'docs' | 'typo-cdp' | 'typo-iframe' | 'fast-cdp' | 'fast-iframe'
+const reports: Record<Fixture, string[]> = {
+  plain: [],
+  docs: [],
+  'typo-cdp': [],
+  'typo-iframe': [],
+  'fast-cdp': [],
+  'fast-iframe': [],
+}
 
 function recordReport(fixture: string, text: string): void {
   if (!Object.prototype.hasOwnProperty.call(reports, fixture)) return
@@ -96,7 +104,7 @@ const frameHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body
 <script>
 const target = document.getElementById('target');
 const search = window.top.location.search;
-const fixture = search.includes('typo-cdp') ? 'typo-cdp' : search.includes('typo-iframe') ? 'typo-iframe' : search.includes('fast-cdp') ? 'fast-cdp' : 'docs';
+const fixture = search.includes('typo-cdp') ? 'typo-cdp' : search.includes('typo-iframe') ? 'typo-iframe' : search.includes('fast-cdp') ? 'fast-cdp' : search.includes('fast-iframe') ? 'fast-iframe' : 'docs';
 let synthetic = '';
 let syntheticReported = false;
 function report() {
@@ -567,12 +575,14 @@ try {
   const typoCdpUrl = `${docsUrl}?case=typo-cdp`
   const typoIframeUrl = `${docsUrl}?case=typo-iframe`
   const fastCdpUrl = `${docsUrl}?case=fast-cdp`
+  const fastIframeUrl = `${docsUrl}?case=fast-iframe`
   const killUrl = `${docsUrl}?case=kill`
   await browser.send('Target.createTarget', { url: popupUrl })
   await browser.send('Target.createTarget', { url: docsUrl })
   await browser.send('Target.createTarget', { url: typoCdpUrl })
   await browser.send('Target.createTarget', { url: typoIframeUrl })
   await browser.send('Target.createTarget', { url: fastCdpUrl })
+  await browser.send('Target.createTarget', { url: fastIframeUrl })
   await browser.send('Target.createTarget', { url: killUrl })
   let popupTarget: TargetInfo | undefined
   for (let attempt = 0; attempt < 50 && !popupTarget; attempt += 1) {
@@ -610,11 +620,13 @@ try {
   let typoCdpTab: { id: number; url?: string } | undefined
   let typoIframeTab: { id: number; url?: string } | undefined
   let fastCdpTab: { id: number; url?: string } | undefined
+  let fastIframeTab: { id: number; url?: string } | undefined
   let killTab: { id: number; url?: string } | undefined
   let seenTabs = ''
   for (
     let attempt = 0;
-    attempt < 100 && !(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && killTab);
+    attempt < 100 &&
+    !(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && fastIframeTab && killTab);
     attempt += 1
   ) {
     seenTabs = String(
@@ -630,10 +642,13 @@ try {
     typoCdpTab = tabs.find((tab) => tab.url === typoCdpUrl)
     typoIframeTab = tabs.find((tab) => tab.url === typoIframeUrl)
     fastCdpTab = tabs.find((tab) => tab.url === fastCdpUrl)
+    fastIframeTab = tabs.find((tab) => tab.url === fastIframeUrl)
     killTab = tabs.find((tab) => tab.url === killUrl)
-    if (!(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && killTab)) await sleep(100)
+    if (!(plainTab && docsTab && typoCdpTab && typoIframeTab && fastCdpTab && fastIframeTab && killTab)) {
+      await sleep(100)
+    }
   }
-  if (!plainTab || !docsTab || !typoCdpTab || !typoIframeTab || !fastCdpTab || !killTab) {
+  if (!plainTab || !docsTab || !typoCdpTab || !typoIframeTab || !fastCdpTab || !fastIframeTab || !killTab) {
     throw new Error(`Test tabs not found: ${seenTabs}`)
   }
 
@@ -645,6 +660,7 @@ try {
     await runScenario(popup, 'docs-like CDP forced typos', 'typo-cdp', typoCdpTab.id, typoCdpText, 'cdp', 1),
     await runScenario(popup, 'docs-like iframe forced typos', 'typo-iframe', typoIframeTab.id, typoIframeText, 'iframe', 1),
     await runScenario(popup, 'docs-like CDP fast mode', 'fast-cdp', fastCdpTab.id, fastCdpText, 'cdp', 1, true),
+    await runScenario(popup, 'docs-like iframe fast mode', 'fast-iframe', fastIframeTab.id, fastIframeText, 'iframe', 1, true),
     await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'cdp'),
     await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'iframe'),
   ]
