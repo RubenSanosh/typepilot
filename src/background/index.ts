@@ -26,6 +26,7 @@ let activeRun: RunState | null = null
 let lastStatus: StatusResponse = { state: 'idle' }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const FAST_CDP_WINDOW = 64
 
 function broadcast(message: ExtensionMessage): void {
   chrome.runtime.sendMessage(message).catch(() => {
@@ -142,6 +143,9 @@ async function runCdp(
   const counter = createStrokeCounter()
   let broadcastAt = 0
   let plannedAt: number | null = null
+  const fast = settings.fastMode
+  const pending: Promise<void>[] = []
+  let dispatchError: unknown = null
 
   try {
     await activateTab(run.tabId)
@@ -160,12 +164,24 @@ async function runCdp(
       }
       plannedAt += stroke.delayMs
       if (run.stopRequested) break
-      await waitUntil(run, plannedAt)
-      if (run.stopRequested) break
+      if (!fast) {
+        await waitUntil(run, plannedAt)
+        if (run.stopRequested) break
+      }
 
       for (const action of actionsForStroke(stroke)) {
-        await dispatchInput(run.tabId, action)
+        if (!fast) {
+          await dispatchInput(run.tabId, action)
+          continue
+        }
+        pending.push(
+          dispatchInput(run.tabId, action).catch((error: unknown) => {
+            if (dispatchError === null) dispatchError = error
+          }),
+        )
+        if (pending.length >= FAST_CDP_WINDOW) await pending.shift()
       }
+      if (fast && dispatchError !== null) break
 
       const counts = counter.record(stroke)
       if (counts.charsTyped >= broadcastAt + 25) {
@@ -174,6 +190,11 @@ async function runCdp(
         lastStatus = { ...lastStatus, stats }
         broadcast({ type: 'STATS_UPDATE', payload: { stats, totalChars: run.totalChars } })
       }
+    }
+
+    if (fast) {
+      await Promise.all(pending)
+      if (dispatchError !== null) throw dispatchError
     }
 
     const finalCounts = counter.finish(!run.stopRequested)
