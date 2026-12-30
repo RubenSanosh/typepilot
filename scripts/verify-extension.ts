@@ -316,6 +316,23 @@ async function waitForStatus(connection: CdpConnection): Promise<string> {
   return statusRaw
 }
 
+async function waitForTypedChars(connection: CdpConnection, atLeast: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const raw = String(
+      (await evaluate(connection, `(async () => JSON.stringify(await chrome.runtime.sendMessage({ type: 'GET_STATUS' })))()`)) ?? '',
+    )
+    try {
+      const status = JSON.parse(raw || '{}') as { state?: string; stats?: { charsTyped?: number } }
+      if ((status.stats?.charsTyped ?? 0) >= atLeast) return true
+      if (status.state && status.state !== 'running') return false
+    } catch {
+      // status not ready yet
+    }
+    await sleep(50)
+  }
+  return false
+}
+
 async function runScenario(
   connection: CdpConnection,
   label: string,
@@ -521,7 +538,7 @@ async function runKillSwitchScenario(
       },
     })))()`)) ?? '',
   )
-  await sleep(1000)
+  await waitForTypedChars(connection, 1)
   const prevented = Boolean(
     await evaluate(pageConnection, `(() => {
       const event = new KeyboardEvent('keydown', {
