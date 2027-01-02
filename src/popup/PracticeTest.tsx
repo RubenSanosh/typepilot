@@ -18,6 +18,7 @@ export default function PracticeTest({
 }) {
   const [state, setState] = useState(EMPTY_PRACTICE_STATE)
   const [result, setResult] = useState<CalibrationProfile | null>(null)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [focused, setFocused] = useState(false)
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -30,17 +31,29 @@ export default function PracticeTest({
     setState(next)
     if (!next.completed) return
     const profile = buildCalibrationProfile(next.events, Date.now())
-    if (profile) {
-      void saveCalibration(profile)
-      onSaved(profile)
-    }
     setResult(profile)
+    if (!profile) return
+    setSaveState('saving')
+    void saveCalibration(profile).then((saved) => {
+      if (saved) {
+        onSaved(profile)
+        setSaveState('saved')
+      } else {
+        setSaveState('error')
+      }
+    })
   }
 
   function reset(): void {
     setState(EMPTY_PRACTICE_STATE)
     setResult(null)
+    setSaveState('idle')
   }
+
+  const timingEntries = result ? Object.values(result.charTimings) : []
+  const timedKeys = timingEntries.length
+  const fastestKey = timedKeys > 0 ? Math.min(...timingEntries.map((entry) => entry.minMs)) : 0
+  const slowestKey = timedKeys > 0 ? Math.max(...timingEntries.map((entry) => entry.maxMs)) : 0
 
   return (
     <div>
@@ -142,10 +155,24 @@ export default function PracticeTest({
                 <div>Median {Math.round(wpmForIntervalMs(result.medianIntervalMs))} wpm</div>
                 <div>Errors {Math.round(result.errorRate * 100)}%</div>
                 <div>{result.samples} samples</div>
+                <div>Keys timed {timedKeys}</div>
+                <div>
+                  {timedKeys > 0 ? `${fastestKey}–${slowestKey} ms` : '—'}
+                </div>
               </div>
-              <p style={{ fontSize: 11, color: '#34d399', margin: '0 0 8px' }}>
-                Saved. Pick My typing in Profile.
-              </p>
+              {saveState === 'saved' && (
+                <p style={{ fontSize: 11, color: '#34d399', margin: '0 0 8px' }}>
+                  Saved. Pick My typing in Profile.
+                </p>
+              )}
+              {saveState === 'saving' && (
+                <p style={{ fontSize: 11, color: '#9ca3af', margin: '0 0 8px' }}>Saving…</p>
+              )}
+              {saveState === 'error' && (
+                <p style={{ fontSize: 11, color: '#f87171', margin: '0 0 8px' }}>
+                  Could not save calibration. Try again.
+                </p>
+              )}
             </>
           ) : (
             <p style={{ fontSize: 11, color: '#f87171', margin: '0 0 8px' }}>

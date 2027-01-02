@@ -26,6 +26,7 @@ function settings(overrides: Partial<TypingSettings> = {}): TypingSettings {
     correctionRate: 1,
     deliveryMode: 'auto',
     fastMode: false,
+    charTimings: {},
     ...overrides,
   }
 }
@@ -120,6 +121,42 @@ test('shifted symbols and emoji get extra keystroke time', () => {
   const emoji = keystrokeDelay(null, '🙂', 60, fixed)
   assert.ok(shifted > letter, `shifted ${shifted} vs letter ${letter}`)
   assert.ok(emoji > shifted, `emoji ${emoji} vs shifted ${shifted}`)
+})
+
+test('all symbols get extra delay compared with letters', () => {
+  const fixed = () => 0.5
+  const letter = keystrokeDelay(null, 'a', 60, fixed)
+  const punctuation = keystrokeDelay(null, '.', 60, fixed)
+  const quote = keystrokeDelay(null, '"', 60, fixed)
+  const curly = keystrokeDelay(null, '“', 60, fixed)
+  assert.ok(punctuation > letter + 20, `punctuation ${punctuation} vs letter ${letter}`)
+  assert.ok(quote > punctuation, `quote ${quote} vs punctuation ${punctuation}`)
+  assert.ok(curly > letter + 20, `curly ${curly} vs letter ${letter}`)
+  for (const value of [0.01, 0.5, 0.99]) {
+    const shifted = keystrokeDelay(null, '!', 60, () => value)
+    const unshifted = keystrokeDelay(null, '.', 60, () => value)
+    assert.ok(shifted > unshifted, `${value}: shifted ${shifted} vs unshifted ${unshifted}`)
+  }
+})
+
+test('calibrated char ranges pick a random delay between measured min and max', () => {
+  const charTimings = { a: { minMs: 90, maxMs: 190 } }
+  assert.equal(keystrokeDelay(null, 'a', 60, () => 0, charTimings), 90)
+  assert.equal(keystrokeDelay(null, 'a', 60, () => 0.5, charTimings), 140)
+  const nearMax = keystrokeDelay(null, 'a', 60, () => 0.999, charTimings)
+  assert.ok(nearMax > 185 && nearMax <= 190, `nearMax ${nearMax}`)
+  assert.notEqual(keystrokeDelay(null, 'a', 60, () => 0, charTimings), keystrokeDelay(null, 'a', 60, () => 0.8, charTimings))
+  const plan = planTyping(
+    'aaa',
+    settings({ charTimings }),
+    { random: mulberry32(19), wpm: 60 },
+  )
+  for (const stroke of plan) {
+    assert.ok(stroke.delayMs >= 90 && stroke.delayMs <= 190, `delay ${stroke.delayMs}`)
+  }
+  const uncalibrated = keystrokeDelay(null, 'a', 60, () => 0.5, {})
+  assert.equal(uncalibrated, keystrokeDelay(null, 'a', 60, () => 0.5))
+  assert.notEqual(uncalibrated, 140)
 })
 
 test('thinking pauses stay in a plausible range', () => {

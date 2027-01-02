@@ -8,10 +8,42 @@ import { isKillSwitchEvent } from './killSwitch.ts'
 let running = false
 let stopRequested = false
 
+const IFRAME_SELECTOR = 'iframe.docs-texteventtarget-iframe'
+const killSwitchTargets = new WeakSet<Window>()
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function handleKillSwitch(event: KeyboardEvent): void {
+  if (!isKillSwitchEvent(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  stopRequested = true
+  post({ type: 'STOP_TYPING' })
+}
+
+function attachKillSwitch(target: Window): void {
+  if (killSwitchTargets.has(target)) return
+  try {
+    target.addEventListener('keydown', handleKillSwitch, true)
+    killSwitchTargets.add(target)
+  } catch {
+    // cross-origin frames cannot receive listeners from this world
+  }
+}
+
+function attachDocsFrameKillSwitch(): void {
+  try {
+    const frame = document.querySelector<HTMLIFrameElement>(IFRAME_SELECTOR)
+    const win = frame?.contentWindow
+    if (win) attachKillSwitch(win)
+  } catch {
+    // frame may be mid-navigation
+  }
+}
 
 async function waitUntil(deadline: number): Promise<void> {
   while (!stopRequested) {
+    attachDocsFrameKillSwitch()
     const remaining = deadline - performance.now()
     if (remaining <= 0) break
     await sleep(Math.min(remaining, 50))
@@ -24,17 +56,12 @@ function post(message: ExtensionMessage): void {
   })
 }
 
-window.addEventListener(
-  'keydown',
-  (event) => {
-    if (!isKillSwitchEvent(event)) return
-    event.preventDefault()
-    event.stopPropagation()
-    stopRequested = true
-    post({ type: 'STOP_TYPING' })
-  },
-  true,
-)
+attachKillSwitch(window)
+attachDocsFrameKillSwitch()
+new MutationObserver(attachDocsFrameKillSwitch).observe(document.documentElement, {
+  childList: true,
+  subtree: true,
+})
 
 async function runTyping(
   target: InputTarget,
@@ -46,6 +73,7 @@ async function runTyping(
   const counter = createStrokeCounter()
   let broadcastAt = 0
   let plannedAt: number | null = null
+  attachDocsFrameKillSwitch()
 
   const stats = (counts: StrokeCounts): TypingStats => {
     const sessionDuration = performance.now() - startedAt

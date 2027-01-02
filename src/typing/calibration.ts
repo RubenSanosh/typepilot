@@ -1,5 +1,6 @@
 import type { TypingSettings } from '../types/index.ts'
 import { CALIBRATED_PROFILE_ID, MAX_WPM, MIN_WPM, settingsFromProfile } from '../profiles/index.ts'
+import { normalizeCharTimings, type CharTimings } from './charTimings.ts'
 
 export const CALIBRATION_VERSION = 1 as const
 export const MIN_CALIBRATION_SAMPLES = 10
@@ -21,11 +22,12 @@ export interface CalibrationProfile {
   wpmMax: number
   errorRate: number
   pauseFrequency: number
+  charTimings: CharTimings
 }
 
 export type CalibrationTiming = Pick<
   TypingSettings,
-  'wpmMin' | 'wpmMax' | 'errorRate' | 'pauseFrequency'
+  'wpmMin' | 'wpmMax' | 'errorRate' | 'pauseFrequency' | 'charTimings'
 >
 
 function clamp(value: number, min: number, max: number): number {
@@ -56,6 +58,7 @@ export function buildCalibrationProfile(
   capturedAt = 0,
 ): CalibrationProfile | null {
   const intervals: number[] = []
+  const charBounds = new Map<string, { minMs: number; maxMs: number }>()
   let pauses = 0
   let gaps = 0
   let keystrokes = 0
@@ -63,11 +66,14 @@ export function buildCalibrationProfile(
 
   for (let i = 0; i < events.length; i += 1) {
     const event = events[i]
-    if (event.char === '\b' || event.char === 'Backspace') backspaces += 1
+    const isBackspace = event.char === '\b' || event.char === 'Backspace'
+    if (isBackspace) backspaces += 1
     else keystrokes += 1
 
     if (i === 0) continue
-    const delta = event.at - events[i - 1].at
+    const previous = events[i - 1]
+    const previousBackspace = previous.char === '\b' || previous.char === 'Backspace'
+    const delta = event.at - previous.at
     if (!Number.isFinite(delta) || delta <= 0) continue
     gaps += 1
     if (delta >= PAUSE_THRESHOLD_MS) {
@@ -75,6 +81,14 @@ export function buildCalibrationProfile(
       continue
     }
     intervals.push(delta)
+    if (isBackspace || previousBackspace) continue
+    const bounds = charBounds.get(event.char)
+    if (bounds) {
+      bounds.minMs = Math.min(bounds.minMs, delta)
+      bounds.maxMs = Math.max(bounds.maxMs, delta)
+    } else {
+      charBounds.set(event.char, { minMs: delta, maxMs: delta })
+    }
   }
 
   if (intervals.length < MIN_CALIBRATION_SAMPLES) return null
@@ -88,6 +102,14 @@ export function buildCalibrationProfile(
   let wpmMax = clamp(Math.round(wpmForIntervalMs(p10IntervalMs)), MIN_WPM, MAX_WPM)
   if (wpmMin > wpmMax) [wpmMin, wpmMax] = [wpmMax, wpmMin]
 
+  const charTimings: CharTimings = {}
+  for (const [char, bounds] of charBounds) {
+    charTimings[char] = {
+      minMs: round(bounds.minMs, 1),
+      maxMs: round(bounds.maxMs, 1),
+    }
+  }
+
   return {
     version: CALIBRATION_VERSION,
     capturedAt,
@@ -99,6 +121,7 @@ export function buildCalibrationProfile(
     wpmMax,
     errorRate: round(clamp(backspaces / Math.max(1, keystrokes), 0, 1), 3),
     pauseFrequency: round(clamp(pauses / Math.max(1, gaps), 0, 1), 3),
+    charTimings,
   }
 }
 
@@ -108,6 +131,7 @@ export function calibrationTiming(profile: CalibrationProfile): CalibrationTimin
     wpmMax: profile.wpmMax,
     errorRate: profile.errorRate,
     pauseFrequency: profile.pauseFrequency,
+    charTimings: profile.charTimings,
   }
 }
 
@@ -139,8 +163,15 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-export const PRACTICE_PASSAGE =
-  'The quiet river runs past the old mill while morning light settles over the empty road, and somewhere beyond the bridge a train carries its slow freight toward the coast.'
+const ASCII_SYMBOLS = '`~!@#$%^&*()_+-=[]{}|;:\'",.<>/?\\'
+
+export const PRACTICE_PASSAGE = [
+  'the five boxing wizards jump quickly',
+  'sphinx of black quartz, judge my vow',
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  '01234567890123456789',
+  `${ASCII_SYMBOLS}${ASCII_SYMBOLS}`,
+].join(' ')
 
 export interface PracticeState {
   typed: string
@@ -196,6 +227,7 @@ export function normalizeCalibration(input: unknown): CalibrationProfile | null 
   const wpmMaxInput = finiteNumber(source.wpmMax)
   const errorRate = finiteNumber(source.errorRate)
   const pauseFrequency = finiteNumber(source.pauseFrequency)
+  const charTimings = normalizeCharTimings(source.charTimings)
 
   if (
     capturedAt === null ||
@@ -227,5 +259,6 @@ export function normalizeCalibration(input: unknown): CalibrationProfile | null 
     wpmMax,
     errorRate: round(clamp(errorRate, 0, 1), 3),
     pauseFrequency: round(clamp(pauseFrequency, 0, 1), 3),
+    charTimings,
   }
 }
