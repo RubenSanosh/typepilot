@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  DEFAULT_BYOK_SETTINGS,
   buildByokRequest,
   isByokProvider,
+  normalizeByokSettings,
   parseByokResponse,
   sendByokRequest,
   type ByokRequest,
 } from '../src/ai/byok.ts'
+import { loadByokSettings, saveByokSettings } from '../src/storage/api.ts'
 
 const FAKE_KEY = 'test-key-not-real'
 const base = { apiKey: FAKE_KEY, model: 'test-model', prompt: 'Hello there' }
@@ -148,4 +151,65 @@ test('sendByokRequest surfaces provider errors without leaking the key', async (
     sendByokRequest({ ...base, provider: 'gemini' }, offlineFetch),
     /Could not reach gemini\./,
   )
+})
+
+test('normalizes BYOK settings and falls back for blank or corrupt input', () => {
+  assert.deepEqual(normalizeByokSettings(undefined), DEFAULT_BYOK_SETTINGS)
+  assert.deepEqual(normalizeByokSettings('bad'), DEFAULT_BYOK_SETTINGS)
+  assert.deepEqual(
+    normalizeByokSettings({ provider: 'anthropic', model: '  claude-test ', apiKey: '  key ' }),
+    { provider: 'anthropic', model: 'claude-test', apiKey: 'key' },
+  )
+  assert.deepEqual(
+    normalizeByokSettings({ provider: 'other', model: 3, apiKey: null }),
+    DEFAULT_BYOK_SETTINGS,
+  )
+})
+
+test('BYOK storage round-trips settings and handles missing or corrupt values', async () => {
+  const store: Record<string, unknown> = {}
+  const globals = globalThis as { chrome?: unknown }
+  const previous = globals.chrome
+  globals.chrome = {
+    storage: {
+      local: {
+        get: async (keys: string[]) =>
+          Object.fromEntries(keys.map((key) => [key, store[key]])),
+        set: async (values: Record<string, unknown>) => {
+          Object.assign(store, values)
+        },
+      },
+    },
+  }
+  try {
+    assert.deepEqual(await loadByokSettings(), DEFAULT_BYOK_SETTINGS)
+
+    await saveByokSettings({ provider: 'gemini', model: ' gemini-test ', apiKey: ' key ' })
+    assert.deepEqual(store['typepilot.byok'], {
+      provider: 'gemini',
+      model: 'gemini-test',
+      apiKey: 'key',
+    })
+    assert.deepEqual(await loadByokSettings(), store['typepilot.byok'])
+
+    store['typepilot.byok'] = { provider: 'bad', apiKey: 5 }
+    assert.deepEqual(await loadByokSettings(), DEFAULT_BYOK_SETTINGS)
+
+    globals.chrome = {
+      storage: {
+        local: {
+          get: async () => {
+            throw new Error('unavailable')
+          },
+          set: async () => {
+            throw new Error('unavailable')
+          },
+        },
+      },
+    }
+    await saveByokSettings(DEFAULT_BYOK_SETTINGS)
+    assert.deepEqual(await loadByokSettings(), DEFAULT_BYOK_SETTINGS)
+  } finally {
+    globals.chrome = previous
+  }
 })

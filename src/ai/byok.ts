@@ -14,11 +14,32 @@ export interface BuiltByokRequest {
   body: string
 }
 
+export interface ByokSettings {
+  provider: ByokProvider
+  model: string
+  apiKey: string
+}
+
+export const DEFAULT_BYOK_SETTINGS: ByokSettings = {
+  provider: 'openai',
+  model: '',
+  apiKey: '',
+}
+
 const ANTHROPIC_VERSION = '2023-06-01'
 const ANTHROPIC_MAX_TOKENS = 2048
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+export function normalizeByokSettings(input: unknown): ByokSettings {
+  if (!isRecord(input)) return { ...DEFAULT_BYOK_SETTINGS }
+  return {
+    provider: isByokProvider(input.provider) ? input.provider : DEFAULT_BYOK_SETTINGS.provider,
+    model: typeof input.model === 'string' ? input.model.trim() : '',
+    apiKey: typeof input.apiKey === 'string' ? input.apiKey.trim() : '',
+  }
 }
 
 function requireText(name: string, value: string): string {
