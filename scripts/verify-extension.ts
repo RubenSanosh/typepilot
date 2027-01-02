@@ -468,19 +468,141 @@ async function checkPopupControls(connection: CdpConnection): Promise<boolean> {
   return ok
 }
 
+async function checkWpmInputs(connection: CdpConnection): Promise<boolean> {
+  const readField = async (selector: string): Promise<string> =>
+    String(
+      (await evaluate(connection, `document.querySelector(${JSON.stringify(selector)})?.value ?? ''`)) ?? '',
+    )
+  const clearField = async (selector: string): Promise<string> => {
+    await evaluate(
+      connection,
+      `(() => {
+        const input = document.querySelector(${JSON.stringify(selector)});
+        if (!input) return;
+        input.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`,
+    )
+    await sleep(50)
+    return readField(selector)
+  }
+  const typeDigits = async (selector: string, digits: string): Promise<string> => {
+    await evaluate(connection, `document.querySelector(${JSON.stringify(selector)})?.focus()`)
+    for (const char of digits) {
+      await connection.send('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char })
+      await connection.send('Input.dispatchKeyEvent', { type: 'keyUp', key: char })
+      await sleep(15)
+    }
+    await sleep(100)
+    return readField(selector)
+  }
+
+  const initialMin = await readField('input#wpmMin')
+  const initialMax = await readField('input#wpmMax')
+  const clearedMin = await clearField('input#wpmMin')
+  const typedMin = await typeDigits('input#wpmMin', '40')
+  const clearedMax = await clearField('input#wpmMax')
+  const typedMax = await typeDigits('input#wpmMax', '80')
+  await sleep(100)
+  const storedRaw = String(
+    (await evaluate(connection, `(async () => {
+      const stored = await chrome.storage.local.get(['typepilot.settings']);
+      const settings = stored['typepilot.settings'];
+      return JSON.stringify({
+        wpmMin: settings?.wpmMin,
+        wpmMax: settings?.wpmMax,
+        profileId: settings?.profileId,
+      });
+    })()`)) ?? '',
+  )
+  const stored = JSON.parse(storedRaw || '{}') as {
+    wpmMin?: number
+    wpmMax?: number
+    profileId?: string
+  }
+  const result = {
+    initialMin,
+    initialMax,
+    clearedMin,
+    typedMin,
+    clearedMax,
+    typedMax,
+    ...stored,
+  }
+  const ok =
+    initialMin === '55' &&
+    initialMax === '75' &&
+    clearedMin === '' &&
+    typedMin === '40' &&
+    clearedMax === '' &&
+    typedMax === '80' &&
+    stored.wpmMin === 40 &&
+    stored.wpmMax === 80 &&
+    stored.profileId === 'custom'
+  console.log('[wpm inputs]', JSON.stringify(result), ok ? 'PASS' : 'FAIL')
+  return ok
+}
+
 async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
-  const opened = await evaluate(connection, `(async () => {
-    const button = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Practice typing');
-    if (!button) return false;
-    button.click();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const input = document.querySelector('input[aria-label="Practice typing input"]');
-    if (!input) return false;
-    input.focus();
-    return input.previousElementSibling?.textContent ?? '';
-  })()`)
-  const passage = String(opened ?? '')
-  if (!passage) return false
+  const openedRaw = String(
+    (await evaluate(connection, `(async () => {
+      const button = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Practice typing');
+      if (!button) return JSON.stringify({ error: 'missing practice button' });
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const input = document.querySelector('input[aria-label="Practice typing input"]');
+      if (!input) return JSON.stringify({ error: 'missing practice input' });
+      const passageEl = input.previousElementSibling;
+      const firstSpan = passageEl?.querySelector('span');
+      const underline = () => (firstSpan ? getComputedStyle(firstSpan).borderBottomColor : '');
+      const autoFocused = document.activeElement === input;
+      const focusedUnderline = underline();
+      input.blur();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const blurredFocused = document.activeElement === input;
+      const blurredUnderline = underline();
+      const blurredPlaceholder = input.getAttribute('placeholder') ?? '';
+      input.focus();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const refocusedUnderline = underline();
+      const bodyText = document.body.innerText;
+      return JSON.stringify({
+        passage: passageEl?.textContent ?? '',
+        noteOk:
+          bodyText.includes('Fix every typo with Backspace') &&
+          bodyText.includes('correction speed'),
+        autoFocused,
+        focusedUnderline,
+        blurredFocused,
+        blurredUnderline,
+        blurredPlaceholder,
+        refocusedUnderline,
+      });
+    })()`)) ?? '',
+  )
+  const opened = JSON.parse(openedRaw || '{}') as {
+    passage?: string
+    noteOk?: boolean
+    autoFocused?: boolean
+    focusedUnderline?: string
+    blurredFocused?: boolean
+    blurredUnderline?: string
+    blurredPlaceholder?: string
+    refocusedUnderline?: string
+  }
+  const guidanceOk =
+    opened.noteOk === true &&
+    opened.autoFocused === true &&
+    opened.focusedUnderline === 'rgb(52, 211, 153)' &&
+    opened.blurredFocused === false &&
+    opened.blurredUnderline !== opened.focusedUnderline &&
+    (opened.blurredPlaceholder ?? '').length > 0 &&
+    opened.refocusedUnderline === opened.focusedUnderline
+  console.log('[practice guidance]', openedRaw, guidanceOk ? 'PASS' : 'FAIL')
+  const passage = opened.passage ?? ''
+  if (!guidanceOk || !passage) return false
   for (const char of passage) {
     await connection.send('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char })
     await connection.send('Input.dispatchKeyEvent', { type: 'keyUp', key: char })
@@ -508,7 +630,7 @@ async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
       charTimings?: number
     }
     if (parsed.error) break
-    if (parsed.saved && parsed.stored && parsed.charTimings === 95) {
+    if (parsed.saved && parsed.stored && parsed.charTimings === 93) {
       savedReady = true
       break
     }
@@ -541,7 +663,7 @@ async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
     savedReady &&
     result.saved === true &&
     result.stored === true &&
-    result.charTimings === 95 &&
+    result.charTimings === 93 &&
     result.hasMyTyping === true
   console.log('[practice view]', raw, ok ? 'PASS' : 'FAIL')
   return ok
@@ -677,6 +799,9 @@ try {
   }
   if (!(await checkPopupControls(popup))) {
     throw new Error('Popup controls did not match expected typo slider, button colors, and kill switch text')
+  }
+  if (!(await checkWpmInputs(popup))) {
+    throw new Error('WPM inputs did not clear and accept replacement values cleanly')
   }
   if (!(await smokePracticeView(popup))) {
     throw new Error('Practice typing view did not record and save calibration')

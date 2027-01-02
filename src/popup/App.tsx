@@ -24,6 +24,12 @@ import { loadCalibration, loadDraft, loadSettings, saveDraft, saveSettings } fro
 import { isKillSwitchEvent } from '../content/killSwitch.ts'
 import PracticeTest from './PracticeTest.tsx'
 import {
+  commitWpmDraft,
+  draftFromSettings,
+  parseDraftNumber,
+  type WpmDraft,
+} from './wpmDraft.ts'
+import {
   applyCalibration,
   resolveCalibrationSettings,
   type CalibrationProfile,
@@ -183,6 +189,7 @@ export default function App() {
   const [totalChars, setTotalChars] = useState(0)
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | undefined>()
   const [calibration, setCalibration] = useState<CalibrationProfile | null>(null)
+  const [wpmDraft, setWpmDraft] = useState<WpmDraft>(() => draftFromSettings(DEFAULT_SETTINGS))
   const [view, setView] = useState<'typing' | 'practice'>('typing')
 
   useEffect(() => {
@@ -197,6 +204,7 @@ export default function App() {
       const resolvedSettings = resolveCalibrationSettings(storedSettings, storedCalibration)
       if (resolvedSettings !== storedSettings) void saveSettings(resolvedSettings)
       setSettings(resolvedSettings)
+      setWpmDraft(draftFromSettings(resolvedSettings))
       setCalibration(storedCalibration)
       setText(storedDraft)
       setLoaded(true)
@@ -274,25 +282,30 @@ export default function App() {
       return
     }
     if (profileId === CALIBRATED_PROFILE_ID) {
-      if (calibration) updateSettings(applyCalibration(settings, calibration))
+      if (calibration) {
+        const next = applyCalibration(settings, calibration)
+        updateSettings(next)
+        setWpmDraft(draftFromSettings(next))
+      }
       return
     }
     const base = settingsFromProfile(profileId)
-    updateSettings({ ...base, profileId })
+    const next = { ...base, profileId }
+    updateSettings(next)
+    setWpmDraft(draftFromSettings(next))
   }
 
-  function updateWpm(field: 'wpmMin' | 'wpmMax', raw: string): void {
-    const value = Number(raw)
-    if (!Number.isFinite(value)) return
+  function updateWpmDraft(field: 'wpmMin' | 'wpmMax', raw: string): void {
+    setWpmDraft((previous) => ({ ...previous, [field]: raw }))
+    const value = parseDraftNumber(raw)
+    if (value === null || value < MIN_WPM || value > MAX_WPM) return
     updateSettings({ [field]: value, profileId: 'custom' } as Partial<TypingSettings>)
   }
 
   function clampWpm(): void {
-    setSettings((previous) => {
-      const next = normalizeSettings(previous)
-      void saveSettings(next)
-      return next
-    })
+    const next = commitWpmDraft(settings, wpmDraft)
+    if (next !== settings) updateSettings(next)
+    setWpmDraft(draftFromSettings(next))
   }
 
   async function start(): Promise<void> {
@@ -305,6 +318,7 @@ export default function App() {
     }
     const normalized = normalizeSettings(settings)
     setSettings(normalized)
+    setWpmDraft(draftFromSettings(normalized))
     void saveSettings(normalized)
     try {
       const response = (await chrome.runtime.sendMessage({
@@ -453,8 +467,8 @@ export default function App() {
             type="number"
             min={MIN_WPM}
             max={MAX_WPM}
-            value={settings.wpmMin}
-            onChange={(event) => updateWpm('wpmMin', event.target.value)}
+            value={wpmDraft.wpmMin}
+            onChange={(event) => updateWpmDraft('wpmMin', event.target.value)}
             onBlur={clampWpm}
             style={inputStyle}
           />
@@ -466,8 +480,8 @@ export default function App() {
             type="number"
             min={MIN_WPM}
             max={MAX_WPM}
-            value={settings.wpmMax}
-            onChange={(event) => updateWpm('wpmMax', event.target.value)}
+            value={wpmDraft.wpmMax}
+            onChange={(event) => updateWpmDraft('wpmMax', event.target.value)}
             onBlur={clampWpm}
             style={inputStyle}
           />
