@@ -23,7 +23,7 @@ pnpm lint     # eslint
 pnpm verify   # headless-Chrome E2E against dist/ (run build first; Node 22.18+)
 ```
 
-`pnpm verify` loads the built extension in headless Chrome and checks the popup terms gate (with embedded EULA, Privacy Policy, and Website Disclaimer), typo slider, button colors, kill-switch hint, and the practice typing view (types the passage, saves the calibration profile, and shows My typing); it then checks seven scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, iframe-fallback typing through the content script, forced-typo (`errorRate: 1`) CDP and iframe-fallback runs that also assert the final stats, and CDP plus iframe-fallback runs stopped by the page-level kill switch. Set `CHROME_PATH` if Chrome is not in a standard location.
+`pnpm verify` loads the built extension in headless Chrome and checks the popup terms gate (with embedded EULA, Privacy Policy, and Website Disclaimer), typo slider, button colors, kill-switch hint, and the practice typing view (types the printable-ASCII passage, waits for the saved calibration profile with all 95 per-character timing ranges, and confirms My typing shows and survives reopening the popup); it then checks ten scenarios: CDP typing into a local contenteditable, CDP typing into a Docs-shaped hidden `docs-texteventtarget-iframe`, iframe-fallback typing through the content script, forced-typo (`errorRate: 1`) CDP and iframe-fallback runs that also assert the final stats, fast-mode CDP and iframe runs, and kill-switch runs from the page window and the hidden iframe for both CDP and iframe delivery. Set `CHROME_PATH` if Chrome is not in a standard location.
 
 Build output goes to `dist/`. `background.js` is an ES module service worker, `popup.js` is loaded by the popup page, and `content.js` is a self-contained classic script.
 
@@ -36,7 +36,7 @@ Build output goes to `dist/`. `background.js` is an ES module service worker, `p
 5. Paste text, choose a profile or adjust WPM / pause frequency / typo percentage / correction speed / delivery mode, then click **Start typing**.
 6. **Stop** (or press **Alt+Shift+X** while a Doc is focused, even with the popup closed) cancels at the next keystroke boundary. The popup shows progress, character/word counts, effective WPM, and elapsed time. Settings and the draft text are persisted in `chrome.storage.local`.
 
-Timing compensates for pauses, typos, and new-line thinking pauses so effective speed stays close to the chosen WPM range. Typos include adjacent-key errors on letters and top-row digits (`1234567890`), never numpad neighbors; corrections always restore the exact source text.
+Timing compensates for pauses, typos, and new-line thinking pauses so effective speed stays close to the chosen WPM range. Symbols and quotes get a randomized extra delay over letters, with shifted symbols delayed more than unshifted punctuation. The practice test records each character's fastest and slowest interval and stores them as a per-character range; My typing samples a random delay inside that range for each character. Typos include adjacent-key errors on letters and top-row digits (`1234567890`), never numpad neighbors; corrections always restore the exact source text.
 
 If CDP attaches, the popup shows `CDP` and typing should land in the document. If the debugger is unavailable, TypePilot automatically falls back to the iframe path. To use CDP, close Chrome DevTools for the Docs tab before starting (only one debugger can attach to a tab at a time).
 
@@ -48,10 +48,13 @@ public/manifest.json         MV3 manifest: debugger/storage/activeTab, docs.goog
 legal/                       EULA, Privacy Policy, Website Disclaimer, legal review notes
 src/background/index.ts      service worker: START/STOP/GET_STATUS, debugger attach/detach, typing loop, stats
 src/background/cdpKeyboard.ts  Keystroke -> CDP Input.dispatchKeyEvent / Input.insertText actions (pure, tested)
-src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts, kill switch listener)
+src/content/index.ts         iframe fallback loop (START/STOP, stats/state broadcasts, kill switch listeners on page and hidden iframe)
 src/content/killSwitch.ts    Alt+Shift+X kill-switch key matcher
 src/content/inputSimulator.ts  Google Docs hidden-iframe synthetic key event target
 src/popup/App.tsx            popup UI: terms gate (embedded legal docs), text, profiles, WPM, pause slider, typo-rate slider, correction speed, delivery mode, Start/Stop, progress/stats
+src/popup/PracticeTest.tsx   practice typing view: passage, per-key timing capture, save status, profile summary
+src/typing/calibration.ts    calibration profile build/normalize/apply, per-character ranges, practice reducer
+src/typing/charTimings.ts    per-character min/max delay type and normalization
 src/typing/delays.ts         timing model: intervalForWpm, keystrokeDelay, pauseBefore (incl. new-line thinking), gaussian, sampleWpm
 src/typing/engine.ts         lazy keystrokes() generator + planTyping() + toKeystroke(), target-WPM compensation
 src/typing/mistakes.ts       QWERTY neighbors for letters + top-row digits, chooseMistake()

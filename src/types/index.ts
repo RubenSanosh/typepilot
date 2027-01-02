@@ -1,5 +1,7 @@
 // src/types/index.ts
 
+import type { CharTimings } from '../typing/charTimings.ts'
+
 export type DeliveryMode = 'auto' | 'cdp' | 'iframe';
 
 export type TypingState = 'idle' | 'running' | 'done' | 'stopped' | 'error';
@@ -23,6 +25,7 @@ export interface TypingSettings {
   correctionRate: number;
   deliveryMode: DeliveryMode;
   fastMode: boolean;
+  charTimings: CharTimings;
 }
 
 export interface TypingStats {

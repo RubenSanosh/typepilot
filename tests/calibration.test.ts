@@ -65,6 +65,31 @@ test('buildCalibrationProfile derives median, percentiles and WPM bounds determi
   assert.equal(profile.wpmMax, 120)
   assert.equal(profile.errorRate, 0)
   assert.equal(profile.pauseFrequency, 0)
+  assert.deepEqual(profile.charTimings, { a: { minMs: 100, maxMs: 200 } })
+})
+
+test('buildCalibrationProfile records per-character min and max intervals', () => {
+  const events: CalibrationEvent[] = [
+    { char: 'a', at: 0 },
+    { char: 'b', at: 100 },
+    { char: 'a', at: 250 },
+    { char: 'b', at: 450 },
+    { char: 'a', at: 570 },
+    { char: 'b', at: 750 },
+    { char: 'a', at: 910 },
+    { char: 'b', at: 1050 },
+    { char: 'a', at: 1250 },
+    { char: 'b', at: 1400 },
+    { char: 'a', at: 1530 },
+    { char: '\b', at: 1580 },
+    { char: 'a', at: 1780 },
+  ]
+  const profile = buildCalibrationProfile(events)
+  assert.ok(profile)
+  assert.equal(profile.samples, 12)
+  assert.deepEqual(profile.charTimings.a, { minMs: 120, maxMs: 200 })
+  assert.deepEqual(profile.charTimings.b, { minMs: 100, maxMs: 200 })
+  assert.equal(profile.charTimings['\b'], undefined)
 })
 
 test('buildCalibrationProfile excludes thinking pauses and counts backspaces and pauses', () => {
@@ -138,6 +163,12 @@ test('normalizeCalibration validates, clamps and repairs stored profiles', () =>
   assert.equal(repaired.errorRate, 1)
   assert.equal(repaired.pauseFrequency, 0)
   assert.equal(repaired.p10IntervalMs, 0)
+  assert.deepEqual(repaired.charTimings, {})
+  assert.deepEqual(
+    normalizeCalibration({ ...repaired, charTimings: { a: { minMs: 500, maxMs: 100 } } })
+      ?.charTimings,
+    { a: { minMs: 100, maxMs: 500 } },
+  )
 })
 
 test('calibrationTiming exposes only the typing timing fields', () => {
@@ -149,6 +180,7 @@ test('calibrationTiming exposes only the typing timing fields', () => {
     wpmMax: 80,
     errorRate: 0,
     pauseFrequency: 0,
+    charTimings: { a: { minMs: 150, maxMs: 150 } },
   })
 })
 
@@ -167,6 +199,7 @@ test('applyCalibration swaps in calibrated timing and keeps the other settings',
   assert.equal(applied.wpmMax, profile.wpmMax)
   assert.equal(applied.errorRate, profile.errorRate)
   assert.equal(applied.pauseFrequency, profile.pauseFrequency)
+  assert.deepEqual(applied.charTimings, profile.charTimings)
   assert.equal(applied.correctionRate, 0.4)
   assert.equal(applied.deliveryMode, 'cdp')
 
@@ -189,6 +222,7 @@ test('resolveCalibrationSettings applies the stored profile or falls back to Nat
   assert.equal(calibrated.wpmMin, profile.wpmMin)
   assert.equal(calibrated.wpmMax, profile.wpmMax)
   assert.equal(calibrated.errorRate, profile.errorRate)
+  assert.deepEqual(calibrated.charTimings, profile.charTimings)
   assert.equal(calibrated.deliveryMode, 'iframe')
 
   const missing = resolveCalibrationSettings(
@@ -243,7 +277,16 @@ test('applyPracticeKey ignores extra characters past the passage length', () => 
   assert.equal(state.typed, 'a')
 })
 
-test('the practice passage produces a calibration profile', () => {
+test('the practice passage covers every printable ASCII character and produces a profile', () => {
+  const counts = new Map<string, number>()
+  for (const char of PRACTICE_PASSAGE) {
+    counts.set(char, (counts.get(char) ?? 0) + 1)
+  }
+  const printable = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index))
+  for (const char of printable) {
+    assert.ok((counts.get(char) ?? 0) >= 2, `missing repeated ${JSON.stringify(char)}`)
+  }
+
   let state = EMPTY_PRACTICE_STATE
   let at = 0
   for (const char of PRACTICE_PASSAGE) {
@@ -256,6 +299,10 @@ test('the practice passage produces a calibration profile', () => {
   assert.equal(profile.wpmMin, 80)
   assert.equal(profile.wpmMax, 80)
   assert.equal(profile.samples, PRACTICE_PASSAGE.length - 1)
+  assert.equal(Object.keys(profile.charTimings).length, 95)
+  for (const timing of Object.values(profile.charTimings)) {
+    assert.deepEqual(timing, { minMs: 150, maxMs: 150 })
+  }
 })
 
 test('calibration storage round-trips profiles and ignores corrupt values', async () => {

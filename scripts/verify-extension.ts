@@ -486,7 +486,34 @@ async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
     await connection.send('Input.dispatchKeyEvent', { type: 'keyUp', key: char })
     await sleep(15)
   }
-  await sleep(100)
+  let savedReady = false
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const status = String(
+      (await evaluate(connection, `(async () => {
+        const text = document.body.innerText;
+        const stored = await chrome.storage.local.get(['typepilot.calibration']);
+        const calibration = stored['typepilot.calibration'];
+        return JSON.stringify({
+          saved: text.includes('Saved. Pick My typing in Profile.'),
+          error: text.includes('Could not save calibration'),
+          stored: Boolean(calibration),
+          charTimings: Object.keys(calibration?.charTimings ?? {}).length,
+        });
+      })()`)) ?? '',
+    )
+    const parsed = JSON.parse(status || '{}') as {
+      saved?: boolean
+      error?: boolean
+      stored?: boolean
+      charTimings?: number
+    }
+    if (parsed.error) break
+    if (parsed.saved && parsed.stored && parsed.charTimings === 95) {
+      savedReady = true
+      break
+    }
+    await sleep(100)
+  }
   const raw = String(
     (await evaluate(connection, `(async () => {
       const text = document.body.innerText;
@@ -499,13 +526,38 @@ async function smokePracticeView(connection: CdpConnection): Promise<boolean> {
       return JSON.stringify({
         saved: text.includes('Saved. Pick My typing in Profile.'),
         stored: Boolean(stored['typepilot.calibration']),
+        charTimings: Object.keys(stored['typepilot.calibration']?.charTimings ?? {}).length,
         hasMyTyping,
       });
     })()`)) ?? '',
   )
-  const result = JSON.parse(raw || '{}') as { saved?: boolean; stored?: boolean; hasMyTyping?: boolean }
-  const ok = result.saved === true && result.stored === true && result.hasMyTyping === true
+  const result = JSON.parse(raw || '{}') as {
+    saved?: boolean
+    stored?: boolean
+    charTimings?: number
+    hasMyTyping?: boolean
+  }
+  const ok =
+    savedReady &&
+    result.saved === true &&
+    result.stored === true &&
+    result.charTimings === 95 &&
+    result.hasMyTyping === true
   console.log('[practice view]', raw, ok ? 'PASS' : 'FAIL')
+  return ok
+}
+
+async function checkMyTypingOption(connection: CdpConnection): Promise<boolean> {
+  const raw = String(
+    (await evaluate(connection, `(() => {
+      const profile = document.querySelector('select#profile');
+      const hasMyTyping = Array.from(profile?.options ?? []).some((option) => option.textContent === 'My typing');
+      return JSON.stringify({ hasMyTyping });
+    })()`)) ?? '',
+  )
+  const result = JSON.parse(raw || '{}') as { hasMyTyping?: boolean }
+  const ok = result.hasMyTyping === true
+  console.log('[practice reopen]', raw, ok ? 'PASS' : 'FAIL')
   return ok
 }
 
@@ -515,6 +567,7 @@ async function runKillSwitchScenario(
   tabId: number,
   text: string,
   mode: 'cdp' | 'iframe',
+  eventTarget: 'window' | 'iframe' = 'iframe',
 ): Promise<boolean> {
   await evaluate(connection, `(async () => { await chrome.tabs.update(${tabId}, { active: true }); })()`)
   await sleep(100)
@@ -539,9 +592,13 @@ async function runKillSwitchScenario(
     })))()`)) ?? '',
   )
   await waitForTypedChars(connection, 1)
-  const prevented = Boolean(
-    await evaluate(pageConnection, `(() => {
-      const event = new KeyboardEvent('keydown', {
+  const pageResult = String(
+    (await evaluate(pageConnection, `(() => {
+      const frame = document.querySelector('iframe.docs-texteventtarget-iframe');
+      const frameWindow = frame?.contentWindow ?? null;
+      const target = ${JSON.stringify(eventTarget)} === 'iframe' && frameWindow ? frameWindow : window;
+      const EventCtor = target.KeyboardEvent ?? KeyboardEvent;
+      const event = new EventCtor('keydown', {
         key: 'X',
         code: 'KeyX',
         altKey: true,
@@ -549,10 +606,14 @@ async function runKillSwitchScenario(
         bubbles: true,
         cancelable: true,
       });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    })()`),
+      target.dispatchEvent(event);
+      return JSON.stringify({
+        prevented: event.defaultPrevented,
+        target: target === window ? 'window' : 'iframe',
+      });
+    })()`)) ?? '',
   )
+  const page = JSON.parse(pageResult || '{}') as { prevented?: boolean; target?: string }
   const statusRaw = await waitForStatus(connection)
   const status = JSON.parse(statusRaw || '{}') as {
     state?: string
@@ -562,13 +623,15 @@ async function runKillSwitchScenario(
   const typed = status.stats?.charsTyped ?? 0
   const passed =
     startRaw.includes('"ok":true') &&
-    prevented &&
+    page.target === eventTarget &&
+    page.prevented === true &&
     status.state === 'stopped' &&
     typed > 0 &&
     typed < expectedChars
-  console.log(`[kill switch ${mode}] start :`, startRaw)
-  console.log(`[kill switch ${mode}] status:`, statusRaw)
-  console.log(`[kill switch ${mode}]`, passed ? 'PASS' : 'FAIL')
+  console.log(`[kill switch ${mode} via ${eventTarget}] start :`, startRaw)
+  console.log(`[kill switch ${mode} via ${eventTarget}] event :`, pageResult)
+  console.log(`[kill switch ${mode} via ${eventTarget}] status:`, statusRaw)
+  console.log(`[kill switch ${mode} via ${eventTarget}]`, passed ? 'PASS' : 'FAIL')
   await sleep(150)
   return passed
 }
@@ -623,6 +686,9 @@ try {
     throw new Error('Terms notice did not appear again after reopening the popup')
   }
   console.log('[popup notice] PASS')
+  if (!(await checkMyTypingOption(popup))) {
+    throw new Error('My typing option did not persist after reopening the popup')
+  }
 
   let killTarget: TargetInfo | undefined
   for (let attempt = 0; attempt < 50 && !killTarget; attempt += 1) {
@@ -678,8 +744,9 @@ try {
     await runScenario(popup, 'docs-like iframe forced typos', 'typo-iframe', typoIframeTab.id, typoIframeText, 'iframe', 1),
     await runScenario(popup, 'docs-like CDP fast mode', 'fast-cdp', fastCdpTab.id, fastCdpText, 'cdp', 1, true),
     await runScenario(popup, 'docs-like iframe fast mode', 'fast-iframe', fastIframeTab.id, fastIframeText, 'iframe', 1, true),
-    await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'cdp'),
-    await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'iframe'),
+    await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'cdp', 'window'),
+    await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'cdp', 'iframe'),
+    await runKillSwitchScenario(popup, killPage, killTab.id, killText, 'iframe', 'iframe'),
   ]
   if (results.includes(false)) failed = true
 } catch (error) {

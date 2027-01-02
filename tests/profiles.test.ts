@@ -59,6 +59,23 @@ test('normalizeSettings preserves fastMode only when explicitly true', () => {
   assert.equal(normalizeSettings({ profileId: 'careful', fastMode: true }).fastMode, true)
 })
 
+test('normalizeSettings keeps valid char timings and drops corrupt entries', () => {
+  const normalized = normalizeSettings({
+    profileId: 'calibrated',
+    charTimings: {
+      a: { minMs: 120, maxMs: 80 },
+      '': { minMs: 50, maxMs: 60 },
+      ab: { minMs: 50, maxMs: 60 },
+      '🙂': { minMs: 1, maxMs: 9999 },
+      bad: { minMs: 'fast', maxMs: 100 },
+    } as never,
+  })
+  assert.deepEqual(normalized.charTimings, {
+    a: { minMs: 80, maxMs: 120 },
+    '🙂': { minMs: 8, maxMs: 1500 },
+  })
+})
+
 test('typo levels map to error rates and profiles span clean to careless', () => {
   assert.deepEqual(
     TYPO_LEVELS.map((level) => [level.id, level.errorRate]),

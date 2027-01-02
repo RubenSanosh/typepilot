@@ -1,4 +1,5 @@
 import type { DeliveryMode, TypingProfile, TypingSettings } from '../types/index.ts'
+import { normalizeCharTimings } from '../typing/charTimings.ts'
 
 export const BUILT_IN_PROFILES: TypingProfile[] = [
   {
@@ -78,6 +79,7 @@ export function settingsFromProfile(profileId: string): Omit<TypingSettings, 'de
     errorRate: profile.errorRate,
     pauseFrequency: profile.pauseFrequency,
     correctionRate: profile.correctionRate,
+    charTimings: {},
   }
 }
 
@@ -118,5 +120,6 @@ export function normalizeSettings(input: Partial<TypingSettings> | undefined | n
     correctionRate: clampNumber(source.correctionRate, 0, 1, base.correctionRate),
     deliveryMode,
     fastMode: source.fastMode === true,
+    charTimings: normalizeCharTimings(source.charTimings),
   }
 }

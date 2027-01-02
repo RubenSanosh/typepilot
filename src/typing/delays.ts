@@ -1,3 +1,5 @@
+import { timingForChar, type CharTimings } from './charTimings.ts'
+
 const MS_PER_MINUTE = 60_000
 const CHARS_PER_WORD = 5
 
@@ -25,6 +27,7 @@ const SLOW_DIGRAPHS = new Set([
 
 const RARE_LETTERS = 'qzjxvk'
 const SHIFTED_SYMBOLS = '~!@#$%^&*()_+{}|:"<>?'
+const SYMBOL = /[^\p{L}\p{N}\s]/u
 const EMOJI = /\p{Extended_Pictographic}/u
 const SENTENCE_END = '.!?'
 const SOFT_BREAK = ',;:'
@@ -76,8 +79,9 @@ function medianBeforeJitter(
   }
 
   if (/[A-Z]/.test(next)) median += 12 + random() * 22
-  if (/[^a-zA-Z0-9 \n]/.test(next)) median *= 1.15
-  if (SHIFTED_SYMBOLS.includes(next)) median += 20 + random() * 35
+  if (SYMBOL.test(next) && !EMOJI.test(next)) {
+    median += SHIFTED_SYMBOLS.includes(next) ? 65 + random() * 75 : 25 + random() * 35
+  }
   if (EMOJI.test(next)) median += 180 + random() * 320
   if (RARE_LETTERS.includes(next.toLowerCase())) median *= 1.12
 
@@ -88,7 +92,10 @@ export function expectedKeystrokeDelay(
   prev: string | null,
   next: string,
   wpm: number,
+  charTimings?: CharTimings,
 ): number {
+  const timing = timingForChar(charTimings, next)
+  if (timing) return (timing.minMs + timing.maxMs) / 2
   return medianBeforeJitter(prev, next, wpm, () => 0.5)
 }
 
@@ -97,7 +104,12 @@ export function keystrokeDelay(
   next: string,
   wpm: number,
   random: Rng = Math.random,
+  charTimings?: CharTimings,
 ): number {
+  const timing = timingForChar(charTimings, next)
+  if (timing) {
+    return clamp(timing.minMs + random() * (timing.maxMs - timing.minMs), MIN_INTERVAL, MAX_INTERVAL)
+  }
   const median = medianBeforeJitter(prev, next, wpm, random)
   // Without the sigma²/2 shift the lognormal mean overshoots and typing runs slow.
   const jitter = Math.exp(SIGMA * gaussian(random) - (SIGMA * SIGMA) / 2)

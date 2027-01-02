@@ -59,8 +59,8 @@ function compensatedWpm(text: string, settings: TypingSettings, targetWpm: numbe
     const char = String.fromCodePoint(codePoint)
     if (char !== '\r') {
       const pause = expectedPauseBefore(prev, settings.pauseFrequency)
-      totalSlow += expectedKeystrokeDelay(prev, char, 60) + pause
-      totalFast += expectedKeystrokeDelay(prev, char, 120) + pause
+      totalSlow += expectedKeystrokeDelay(prev, char, 60, settings.charTimings) + pause
+      totalFast += expectedKeystrokeDelay(prev, char, 120, settings.charTimings) + pause
       chars += 1
       if (strokeIndex > 0 && offset + char.length < text.length && MISTAKE_TARGET.test(char)) {
         eligible += 1
@@ -84,7 +84,8 @@ function compensatedWpm(text: string, settings: TypingSettings, targetWpm: numbe
   const slope = (meanSlow - meanFast) * 120
   const constant = meanSlow - slope / 60
   const remaining = intervalForWpm(targetWpm) - constant
-  if (!(slope > 0) || remaining <= 0) return MAX_BASE_WPM
+  if (!(slope > 0)) return targetWpm
+  if (remaining <= 0) return MAX_BASE_WPM
   return Math.min(MAX_BASE_WPM, Math.max(1, slope / remaining))
 }
 
@@ -146,7 +147,7 @@ export function* keystrokes(
           stroke.role = 'mistake'
           stroke.mistakeType = mistake.type
           stroke.delayMs =
-            keystrokeDelay(prev, wrongChar, wpm, random) +
+            keystrokeDelay(prev, wrongChar, wpm, random, settings.charTimings) +
             pauseBefore(prev, settings.pauseFrequency, random)
           yield stroke
           prev = wrongChar
@@ -157,7 +158,7 @@ export function* keystrokes(
           const stroke = toKeystroke('\b', index)
           stroke.role = 'correction'
           stroke.delayMs =
-            keystrokeDelay(prev, '\b', wpm, random) +
+            keystrokeDelay(prev, '\b', wpm, random, settings.charTimings) +
             (i === 0 ? correction.noticeMs : 0)
           yield stroke
           prev = '\b'
@@ -167,7 +168,7 @@ export function* keystrokes(
           const retypeChar = correction.retype[i]
           const stroke = toKeystroke(retypeChar, index + i)
           stroke.role = 'correction'
-          stroke.delayMs = keystrokeDelay(prev, retypeChar, wpm, random)
+          stroke.delayMs = keystrokeDelay(prev, retypeChar, wpm, random, settings.charTimings)
           yield stroke
           prev = retypeChar
         }
@@ -181,7 +182,7 @@ export function* keystrokes(
     const stroke = toKeystroke(char, index)
     stroke.role = 'text'
     stroke.delayMs =
-      keystrokeDelay(prev, char, wpm, random) +
+      keystrokeDelay(prev, char, wpm, random, settings.charTimings) +
       pauseBefore(prev, settings.pauseFrequency, random)
 
     yield stroke

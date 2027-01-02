@@ -54,13 +54,14 @@ export async function loadCalibration(): Promise<CalibrationProfile | null> {
   }
 }
 
-export async function saveCalibration(profile: CalibrationProfile): Promise<void> {
+export async function saveCalibration(profile: CalibrationProfile): Promise<boolean> {
   const normalized = normalizeCalibration(profile)
-  if (!normalized) return
+  if (!normalized) return false
   try {
     await chrome.storage.local.set({ [CALIBRATION_KEY]: normalized })
+    return true
   } catch {
-    // ignore
+    return false
   }
 }
 
