@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { saveCalibration } from '../storage/api.ts'
 import {
   EMPTY_PRACTICE_STATE,
@@ -20,6 +20,7 @@ export default function PracticeTest({
   const [result, setResult] = useState<CalibrationProfile | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [focused, setFocused] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.ctrlKey || event.metaKey || event.altKey || state.completed) return
@@ -48,6 +49,7 @@ export default function PracticeTest({
     setState(EMPTY_PRACTICE_STATE)
     setResult(null)
     setSaveState('idle')
+    inputRef.current?.focus()
   }
 
   const timingEntries = result ? Object.values(result.charTimings) : []
@@ -58,10 +60,13 @@ export default function PracticeTest({
   return (
     <div>
       <p style={{ fontSize: 12, lineHeight: 1.5, color: '#9ca3af', margin: '0 0 8px' }}>
-        Type the passage below to measure your own pace. TypePilot saves it as My typing.
+        Type the passage below to measure your own pace. Fix every typo with Backspace as you
+        go &mdash; TypePilot uses your corrections to gauge your correction speed. TypePilot saves
+        it as My typing.
       </p>
 
       <div
+        onClick={() => inputRef.current?.focus()}
         style={{
           fontFamily: MONO_FONT,
           fontSize: 13,
@@ -69,15 +74,16 @@ export default function PracticeTest({
           padding: 12,
           marginBottom: 8,
           background: '#141415',
-          border: '1px solid #2a2a2a',
+          border: `1px solid ${focused ? '#34d399' : '#2a2a2a'}`,
           borderRadius: 8,
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',
+          cursor: 'text',
         }}
       >
         {Array.from(PRACTICE_PASSAGE).map((char, index) => {
           const typedChar = state.typed[index]
-          const isCurrent = !state.completed && index === state.typed.length
+          const isCurrent = focused && !state.completed && index === state.typed.length
           const color =
             typedChar === undefined ? '#e5e5e5' : typedChar === char ? '#71717a' : '#f87171'
           return (
@@ -95,9 +101,12 @@ export default function PracticeTest({
       </div>
 
       <input
+        ref={inputRef}
         type="text"
         value=""
         readOnly
+        autoFocus
+        placeholder={focused ? '' : 'Click here, then type the passage'}
         aria-label="Practice typing input"
         autoComplete="off"
         spellCheck={false}
@@ -116,6 +125,7 @@ export default function PracticeTest({
           borderRadius: 8,
           fontSize: 12,
           outline: 'none',
+          cursor: 'text',
         }}
       />
 

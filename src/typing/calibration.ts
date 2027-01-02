@@ -163,15 +163,8 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-const ASCII_SYMBOLS = '`~!@#$%^&*()_+-=[]{}|;:\'",.<>/?\\'
-
-export const PRACTICE_PASSAGE = [
-  'the five boxing wizards jump quickly',
-  'sphinx of black quartz, judge my vow',
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ',
-  '01234567890123456789',
-  `${ASCII_SYMBOLS}${ASCII_SYMBOLS}`,
-].join(' ')
+export const PRACTICE_PASSAGE =
+  'Sphinx of "Black Quartz", judge my vow: the five boxing wizards jump quickly past Captain Fox, Henry, Ivy & {Uncle Zed} at 9:45 PM; Agent X-7 (Dr. Kim) paid Jack, Liam, Olivia, Rosa, Tom and Will $36.80 + 12% tax = #1 deal! Email Sam <me@host.io>, then run `cd ~/Games/Vault_02` since isn\'t 2^8 * 5 more than 1,000? [Yes/No]'
 
 export interface PracticeState {
   typed: string

@@ -277,15 +277,49 @@ test('applyPracticeKey ignores extra characters past the passage length', () => 
   assert.equal(state.typed, 'a')
 })
 
-test('the practice passage covers every printable ASCII character and produces a profile', () => {
+test('the practice passage reads like sentences instead of character dumps', () => {
+  assert.match(PRACTICE_PASSAGE, /9:45 PM/)
+  assert.match(PRACTICE_PASSAGE, /\$36\.80 \+ 12% tax = #1 deal!/)
+  assert.match(PRACTICE_PASSAGE, /1,000\? \[Yes\/No\]/)
+  assert.ok(!PRACTICE_PASSAGE.includes('\\'))
+  assert.ok(!PRACTICE_PASSAGE.includes('|'))
+  assert.ok(!/\d{5,}/.test(PRACTICE_PASSAGE))
+  assert.ok(!PRACTICE_PASSAGE.toLowerCase().includes('abcdefghijklmnopqrstuvwxyz'))
+  assert.ok(!PRACTICE_PASSAGE.includes('ABCDEFGHIJKLMNOPQRSTUVWXYZ'))
+  assert.ok(!PRACTICE_PASSAGE.includes('0123456789'))
+
+  const chars = Array.from(PRACTICE_PASSAGE)
+  for (let index = 0; index + 3 <= chars.length; index += 1) {
+    const codes = chars.slice(index, index + 3).map((char) => char.codePointAt(0) ?? 0)
+    const ascending = codes[1] === codes[0] + 1 && codes[2] === codes[1] + 1
+    const descending = codes[1] === codes[0] - 1 && codes[2] === codes[1] - 1
+    assert.ok(
+      !ascending && !descending,
+      `unexpected sequential run: ${JSON.stringify(chars.slice(index, index + 3).join(''))}`,
+    )
+  }
+
+  const symbolRuns = PRACTICE_PASSAGE.match(/[^\p{L}\p{N}\s]+/gu) ?? []
+  assert.ok(
+    symbolRuns.every((run) => Array.from(run).length <= 2),
+    `unexpected symbol run: ${JSON.stringify(symbolRuns.find((run) => Array.from(run).length > 2))}`,
+  )
+  assert.ok((PRACTICE_PASSAGE.match(/[.!?](?:\s|$)/g) ?? []).length >= 2)
+  assert.ok(PRACTICE_PASSAGE.split(/\s+/).length >= 50)
+  assert.ok(PRACTICE_PASSAGE.length <= 400)
+})
+
+test('the practice passage covers printable ASCII except backslash and pipe and produces a profile', () => {
   const counts = new Map<string, number>()
   for (const char of PRACTICE_PASSAGE) {
     counts.set(char, (counts.get(char) ?? 0) + 1)
   }
   const printable = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index))
+    .filter((char) => char !== '\\' && char !== '|')
   for (const char of printable) {
-    assert.ok((counts.get(char) ?? 0) >= 2, `missing repeated ${JSON.stringify(char)}`)
+    assert.ok((counts.get(char) ?? 0) >= 1, `missing ${JSON.stringify(char)}`)
   }
+  assert.equal(printable.length, 93)
 
   let state = EMPTY_PRACTICE_STATE
   let at = 0
@@ -299,7 +333,7 @@ test('the practice passage covers every printable ASCII character and produces a
   assert.equal(profile.wpmMin, 80)
   assert.equal(profile.wpmMax, 80)
   assert.equal(profile.samples, PRACTICE_PASSAGE.length - 1)
-  assert.equal(Object.keys(profile.charTimings).length, 95)
+  assert.equal(Object.keys(profile.charTimings).length, 93)
   for (const timing of Object.values(profile.charTimings)) {
     assert.deepEqual(timing, { minMs: 150, maxMs: 150 })
   }
